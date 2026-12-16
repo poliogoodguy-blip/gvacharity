@@ -1,0 +1,6 @@
+{
+  "name": "ស្តង់សប្បុរសធម៌បុណ្យណូអែល · ថ្នាក់ទី ១២A",
+  "description": "បទបង្ហាញអន្តរកម្ម ៥ ស្លាយ និងប្រព័ន្ធគណនាហិរញ្ញវត្ថុសម្រាប់ស្តង់សប្បុរសធម៌បុណ្យណូអែល ថ្នាក់ទី ១២A។",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
