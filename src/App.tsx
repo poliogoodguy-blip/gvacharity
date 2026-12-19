@@ -900,23 +900,6 @@ export default function App() {
                 {config.displayCurrency === 'KHR' ? '៛ KHR' : '$ USD'}
               </button>
 
-              {/* Lowkey Google Sheets direct shortcut */}
-              <a
-                href={
-                  config.googleSheetUrl ||
-                  (config.googleSheetId
-                    ? `https://docs.google.com/spreadsheets/d/${config.googleSheetId}/edit`
-                    : USER_SHEET_URL)
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open Online Google Sheet"
-                title="Open Online Google Sheet"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#263B63] bg-[#13203A] text-[#94A3B8] hover:text-[#F1F5F9]"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-              </a>
-
               {/* Lock Button */}
               <button
                 type="button"
@@ -1180,26 +1163,46 @@ export default function App() {
           </div>
         )}
 
-        {/* FLOATING PENCIL EDIT MODE BUTTON (Bottom-Right Corner) */}
-        <button
-          type="button"
-          onClick={handleToggleEditMode}
-          aria-label={editMode ? 'Exit edit mode' : 'Enter edit mode'}
-          title={editMode ? 'Done editing' : 'Edit mode'}
-          className={`fixed right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full shadow-xl transition-all active:scale-95 ${
+        {/* FLOATING BOTTOM-RIGHT CONTROLS: Google Sheet Direct Icon + Pencil Edit Mode */}
+        <div
+          className={`fixed right-4 z-40 flex items-center gap-2.5 ${
             editMode && selectedIds.size > 0 ? 'bottom-36 sm:bottom-20' : 'bottom-20'
-          } ${
-            editMode
-              ? 'bg-[#34D399] text-[#0B1324] hover:bg-[#6EE7B7]'
-              : 'border border-[#38BDF8]/50 bg-[#1B2C4D] text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B1324]'
           }`}
         >
-          {editMode ? (
-            <Check className="h-6 w-6 stroke-[2.5]" />
-          ) : (
-            <Pencil className="h-5 w-5" />
-          )}
-        </button>
+          <a
+            href={
+              config.googleSheetUrl ||
+              (config.googleSheetId
+                ? `https://docs.google.com/spreadsheets/d/${config.googleSheetId}/edit`
+                : USER_SHEET_URL)
+            }
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open Online Google Sheet"
+            title="Open Online Google Sheet"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[#263B63] bg-[#13203A]/95 text-[#34D399] shadow-lg transition-colors hover:border-[#34D399]/60 hover:bg-[#1B2C4D] active:scale-95"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+          </a>
+
+          <button
+            type="button"
+            onClick={handleToggleEditMode}
+            aria-label={editMode ? 'Exit edit mode' : 'Enter edit mode'}
+            title={editMode ? 'Done editing' : 'Edit mode'}
+            className={`flex h-14 w-14 items-center justify-center rounded-full shadow-xl transition-all active:scale-95 ${
+              editMode
+                ? 'bg-[#34D399] text-[#0B1324] hover:bg-[#6EE7B7]'
+                : 'border border-[#38BDF8]/50 bg-[#1B2C4D] text-[#38BDF8] hover:bg-[#38BDF8] hover:text-[#0B1324]'
+            }`}
+          >
+            {editMode ? (
+              <Check className="h-6 w-6 stroke-[2.5]" />
+            ) : (
+              <Pencil className="h-5 w-5" />
+            )}
+          </button>
+        </div>
 
         {/* CLEAN 3-TAB BOTTOM DOCK (Stock · Sales · Goal) */}
         <nav

@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, SlidersHorizontal, X } from 'lucide-react';
+import { Lock, SlidersHorizontal, X } from 'lucide-react';
 import {
   DEFAULT_GOAL_PROFIT_SHARE_PCT,
   formatKHR,
   formatMoneyPair,
   formatUSD,
   getUnitEconomics,
-  USER_SHEET_URL,
 } from '../../data/initialCatalog';
 import { PosProduct, StoreConfig } from '../../types/pos';
 import { ProductVisual } from './ProductVisual';
@@ -139,6 +138,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({
 }) => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showSheetsModal, setShowSheetsModal] = useState(false);
+  const [showSheetAuth, setShowSheetAuth] = useState(false);
+  const [sheetPwdDraft, setSheetPwdDraft] = useState('');
+  const [sheetPwdError, setSheetPwdError] = useState('');
   const [confirmAction, setConfirmAction] = useState<'sales' | 'catalog' | null>(null);
   const [goalDraft, setGoalDraft] = useState<string>(
     config.goalRevenueKHR > 0 ? String(config.goalRevenueKHR) : ''
@@ -264,12 +266,6 @@ export const ReportTab: React.FC<ReportTabProps> = ({
     config.exchangeRate,
     config.displayCurrency
   );
-
-  const activeSheetUrl =
-    config.googleSheetUrl ||
-    (config.googleSheetId
-      ? `https://docs.google.com/spreadsheets/d/${config.googleSheetId}/edit`
-      : USER_SHEET_URL);
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4">
@@ -676,25 +672,20 @@ export const ReportTab: React.FC<ReportTabProps> = ({
         </div>
       </div>
 
-      {/* Lowkey Google Sheet Direct Shortcut (sync runs quietly behind the screen) */}
+      {/* Discreet Password-Protected Spreadsheet Settings Icon */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#64748B]">
         <div className="flex items-center gap-2">
-          <a
-            href={activeSheetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#263B63]/70 bg-[#13203A]/60 px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition-colors hover:border-[#34D399]/50 hover:text-[#34D399]"
-          >
-            <span>Google Sheet</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
           {googleSheetsSlot && (
             <button
               type="button"
-              onClick={() => setShowSheetsModal(true)}
-              aria-label="Spreadsheet sync settings"
-              title="Manage spreadsheet sync"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#13203A] hover:text-[#94A3B8]"
+              onClick={() => {
+                setSheetPwdDraft('');
+                setSheetPwdError('');
+                setShowSheetAuth(true);
+              }}
+              aria-label="Spreadsheet sync settings (password protected)"
+              title="Spreadsheet settings (locked)"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#263B63]/60 bg-[#13203A]/50 text-[#64748B] transition-colors hover:border-[#38BDF8]/40 hover:text-[#94A3B8]"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -721,6 +712,83 @@ export const ReportTab: React.FC<ReportTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Password Gate Modal (GVA2027) for Spreadsheet Settings */}
+      {showSheetAuth && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060C18]/75 p-4 backdrop-blur-sm"
+          onClick={() => setShowSheetAuth(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (sheetPwdDraft.trim() === 'GVA2027') {
+                setShowSheetAuth(false);
+                setSheetPwdDraft('');
+                setSheetPwdError('');
+                setShowSheetsModal(true);
+              } else {
+                setSheetPwdError('Incorrect password.');
+              }
+            }}
+            className="w-full max-w-xs rounded-2xl border border-[#263B63] bg-[#13203A] p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-[#38BDF8]" />
+                <h3 className="text-sm font-semibold text-[#F1F5F9]">
+                  Spreadsheet Settings
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSheetAuth(false)}
+                aria-label="Close password prompt"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#94A3B8] hover:bg-[#1B2C4D]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-1.5 text-xs text-[#94A3B8]">
+              Enter password to change spreadsheet settings.
+            </p>
+
+            <input
+              type="password"
+              autoFocus
+              value={sheetPwdDraft}
+              onChange={(e) => {
+                setSheetPwdDraft(e.target.value);
+                setSheetPwdError('');
+              }}
+              placeholder="Password"
+              className="mt-3 w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-3 py-2 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-[#38BDF8] focus:outline-none"
+            />
+
+            {sheetPwdError && (
+              <p className="mt-2 text-xs text-[#FB7185]">{sheetPwdError}</p>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSheetAuth(false)}
+                className="rounded-xl border border-[#263B63] bg-[#0B1324] px-3.5 py-2 text-xs font-semibold text-[#94A3B8]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#38BDF8] px-4 py-2 text-xs font-semibold text-[#0B1324] hover:bg-[#7DD3FC]"
+              >
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Behind-the-scenes Google Sheets Sync Modal */}
       {showSheetsModal && googleSheetsSlot && (
