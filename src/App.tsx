@@ -9,13 +9,11 @@ import {
   BarChart3,
   Check,
   FileSpreadsheet,
-  Loader2,
   Lock,
   Package,
   Pencil,
   Search,
   ShoppingBag,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -118,10 +116,6 @@ export default function App() {
   const [newStock, setNewStock] = useState<string>('20');
   const [newProfitPct, setNewProfitPct] = useState<string>('40');
   const [newUnit, setNewUnit] = useState<string>('pc');
-  const [newImageUrl, setNewImageUrl] = useState<string>('');
-  const [isGeneratingNewArt, setIsGeneratingNewArt] = useState<boolean>(false);
-  const [newArtError, setNewArtError] = useState<string | null>(null);
-  const [generatingArtId, setGeneratingArtId] = useState<string | null>(null);
 
   // Google Sheets Two-Way Sync (in-memory OAuth token only)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -724,96 +718,14 @@ export default function App() {
     runCloudWrite(() => bulkDeleteProductsOnline(ids));
   }, [selectedIds, runCloudWrite]);
 
-  const requestAiArt = useCallback(
-    async (name: string, category: PosCategory): Promise<string> => {
-      const res = await fetch('/api/ai/generate-art', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), category }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        dataUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !payload.dataUrl) {
-        throw new Error(payload.error || 'Unable to generate illustration.');
-      }
-      return payload.dataUrl;
-    },
-    []
-  );
-
-  const handleGenerateNewArt = useCallback(async () => {
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      setNewArtError('Type a product name first.');
-      return;
-    }
-    setIsGeneratingNewArt(true);
-    setNewArtError(null);
-    try {
-      const dataUrl = await requestAiArt(trimmed, newCat);
-      setNewImageUrl(dataUrl);
-    } catch (err) {
-      setNewArtError(
-        err instanceof Error ? err.message : 'Unable to generate illustration.'
-      );
-    } finally {
-      setIsGeneratingNewArt(false);
-    }
-  }, [newName, newCat, requestAiArt]);
-
-  const handleGenerateArtForProduct = useCallback(
-    async (product: PosProduct) => {
-      setGeneratingArtId(product.id);
-      setSyncError(null);
-      try {
-        const dataUrl = await requestAiArt(product.name, product.category);
-        await runCloudWrite(() =>
-          upsertProduct({ ...product, imageUrl: dataUrl })
-        );
-      } catch (err) {
-        setSyncError(
-          err instanceof Error
-            ? `Art generation failed: ${err.message}`
-            : 'Art generation failed.'
-        );
-      } finally {
-        setGeneratingArtId(null);
-      }
-    },
-    [requestAiArt, runCloudWrite]
-  );
-
   const closeAddModal = useCallback(() => {
     setShowAddModal(false);
-    setNewArtError(null);
-    setIsGeneratingNewArt(false);
   }, []);
 
-  const handleCreateProduct = async (e: React.FormEvent) => {
+  const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = newName.trim();
-    if (!trimmedName || isGeneratingNewArt) return;
-
-    let imageUrl = newImageUrl;
-    if (!imageUrl) {
-      setIsGeneratingNewArt(true);
-      setNewArtError(null);
-      try {
-        imageUrl = await requestAiArt(trimmedName, newCat);
-        setNewImageUrl(imageUrl);
-      } catch (err) {
-        setNewArtError(
-          err instanceof Error
-            ? err.message
-            : 'AI art failed — click Add again to retry or save without custom art.'
-        );
-        setIsGeneratingNewArt(false);
-        return;
-      }
-      setIsGeneratingNewArt(false);
-    }
+    if (!trimmedName) return;
 
     const priceKHR = Math.max(0, Math.round(parseFloat(newPrice) || 0));
     const parsedOrig = newOrigPrice.trim()
@@ -838,7 +750,7 @@ export default function App() {
         costKHR: parsedOrig,
         fixedProfitKHR: null,
         profitPct,
-        imageUrl,
+        imageUrl: '',
         totalStock,
         soldQty: 0,
         unitLabel: newUnit.trim() || 'pc',
@@ -849,8 +761,6 @@ export default function App() {
     setNewName('');
     setNewOrigPrice('');
     setNewUnit('pc');
-    setNewImageUrl('');
-    setNewArtError(null);
     setShowAddModal(false);
   };
 
@@ -980,7 +890,6 @@ export default function App() {
               searchQuery={searchQuery}
               editMode={editMode}
               selectedIds={selectedIds}
-              generatingArtId={generatingArtId}
               onToggleSelect={handleToggleSelect}
               onSelectVisible={handleSelectVisible}
               onQuickStockDelta={(product, delta) =>
@@ -992,12 +901,7 @@ export default function App() {
                 runCloudWrite(() => setProductStockOnline(productId, totalStock))
               }
               onSaveProduct={(p) => runCloudWrite(() => upsertProduct(p))}
-              onGenerateArt={handleGenerateArtForProduct}
-              onAddProduct={() => {
-                setNewImageUrl('');
-                setNewArtError(null);
-                setShowAddModal(true);
-              }}
+              onAddProduct={() => setShowAddModal(true)}
               onDeleteProduct={(id) => runCloudWrite(() => removeProduct(id))}
             />
           ) : activeTab === 'sales' ? (
@@ -1011,7 +915,6 @@ export default function App() {
               searchQuery={searchQuery}
               editMode={editMode}
               selectedIds={selectedIds}
-              generatingArtId={generatingArtId}
               onToggleSelect={handleToggleSelect}
               onSelectVisible={handleSelectVisible}
               onSoldDelta={(product, delta) =>
@@ -1020,12 +923,7 @@ export default function App() {
                 )
               }
               onSaveProduct={(p) => runCloudWrite(() => upsertProduct(p))}
-              onGenerateArt={handleGenerateArtForProduct}
-              onAddProduct={() => {
-                setNewImageUrl('');
-                setNewArtError(null);
-                setShowAddModal(true);
-              }}
+              onAddProduct={() => setShowAddModal(true)}
               onDeleteProduct={(id) => runCloudWrite(() => removeProduct(id))}
               onUpdateExtraExpenses={(amountKHR) =>
                 runCloudWrite(() =>
@@ -1276,31 +1174,18 @@ export default function App() {
               </div>
 
               <div className="mt-4 space-y-3">
-                {/* Live AI Cozy Vector Art Preview */}
+                {/* Live Cute Font Card Preview */}
                 <div className="flex items-center gap-3 rounded-xl border border-[#263B63] bg-[#0B1324] p-2.5">
                   <div className="relative aspect-[4/3] w-28 shrink-0 overflow-hidden rounded-lg bg-[#0D172B]">
-                    {newImageUrl ? (
-                      <img
-                        src={newImageUrl}
-                        alt={newName || 'Generated art preview'}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <CozyArtSvg
-                        id={`preview-${newName}`}
-                        name={newName || newCat}
-                        category={newCat}
-                      />
-                    )}
-                    {isGeneratingNewArt && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-[#0B1324]/75 backdrop-blur-[2px]">
-                        <Loader2 className="h-5 w-5 animate-spin text-[#38BDF8]" />
-                      </div>
-                    )}
+                    <CozyArtSvg
+                      id={`preview-${newName || 'bread'}`}
+                      name={newName.trim() || 'Bread'}
+                      category={newCat}
+                    />
                   </div>
                   <div className="min-w-0 flex-1 text-xs">
                     <p className="truncate font-semibold text-[#F1F5F9]">
-                      {newName.trim() || 'New Item Preview'}
+                      {newName.trim() || 'Card Preview'}
                     </p>
                     <p className="font-mono-tabular mt-0.5 text-[#34D399]">
                       Profit:{' '}
@@ -1312,33 +1197,11 @@ export default function App() {
                       )}
                       /unit
                     </p>
-                    <button
-                      type="button"
-                      disabled={isGeneratingNewArt || !newName.trim()}
-                      onClick={handleGenerateNewArt}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#38BDF8]/18 px-2.5 py-1.5 text-[11px] font-semibold text-[#38BDF8] transition-colors hover:bg-[#38BDF8] hover:text-[#0B1324] disabled:opacity-40"
-                    >
-                      {isGeneratingNewArt ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {isGeneratingNewArt
-                          ? 'Drawing...'
-                          : newImageUrl
-                          ? 'Redraw AI Art'
-                          : 'Generate AI Art'}
-                      </span>
-                    </button>
+                    <p className="mt-1 text-[11px] text-[#94A3B8]">
+                      Displays item name in cozy card font
+                    </p>
                   </div>
                 </div>
-
-                {newArtError && (
-                  <p className="rounded-lg border border-[#FB7185]/30 bg-[#FB7185]/12 px-3 py-1.5 text-[11px] text-[#FB7185]">
-                    {newArtError}
-                  </p>
-                )}
 
                 <label className="block">
                   <span className="text-xs text-[#94A3B8]">Item Name *</span>
@@ -1346,12 +1209,8 @@ export default function App() {
                     type="text"
                     required
                     value={newName}
-                    onChange={(e) => {
-                      setNewName(e.target.value);
-                      setNewImageUrl('');
-                      setNewArtError(null);
-                    }}
-                    placeholder="e.g. Water, Yogurt, Lobster, Boba..."
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="e.g. Bread, Water, Yogurt, Boba..."
                     className="mt-1 w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-3 py-2 text-sm text-[#F1F5F9] focus:border-[#38BDF8] focus:outline-none"
                   />
                 </label>
@@ -1447,15 +1306,9 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isGeneratingNewArt}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#38BDF8] px-5 py-2 text-sm font-semibold text-[#0B1324] hover:bg-[#7DD3FC] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#38BDF8] px-5 py-2 text-sm font-semibold text-[#0B1324] hover:bg-[#7DD3FC]"
                 >
-                  {isGeneratingNewArt && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  )}
-                  <span>
-                    {isGeneratingNewArt ? 'Generating Art...' : 'Add'}
-                  </span>
+                  <span>Add</span>
                 </button>
               </div>
             </form>

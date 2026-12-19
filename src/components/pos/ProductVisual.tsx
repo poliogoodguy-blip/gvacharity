@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, Sparkles } from 'lucide-react';
+import { Camera } from 'lucide-react';
 import { compressProductPhoto } from '../../data/initialCatalog';
 import { PosCategory, PosProduct } from '../../types/pos';
 
@@ -70,6 +70,56 @@ function getDrinkTheme(id: string, name: string) {
   return { ...picked, garnish: undefined as string | undefined };
 }
 
+const BUILTIN_ART_IDS = new Set([
+  'food-noodle',
+  'food-meatball',
+  'food-meatball-bread',
+  'snack-small-hotdog',
+  'snack-brownies',
+  'snack-cookies',
+  'snack-candy',
+  'drink-matcha',
+  'drink-iced-chocolate',
+  'drink-green-tea',
+  'drink-lemon-tea',
+  'drink-coffee',
+  'drink-milk',
+  'acc-lego-keychains',
+]);
+
+function splitArtLines(rawName: string): { lines: string[]; fontSize: number } {
+  const clean = rawName.trim() || 'Item';
+  if (clean.length <= 7) {
+    return { lines: [clean], fontSize: clean.length <= 5 ? 42 : 34 };
+  }
+  const words = clean.split(/\s+/);
+  if (words.length >= 2) {
+    let bestSplit = 1;
+    let bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const a = words.slice(0, i).join(' ');
+      const b = words.slice(i).join(' ');
+      const diff = Math.abs(a.length - b.length);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestSplit = i;
+      }
+    }
+    const line1 = words.slice(0, bestSplit).join(' ').slice(0, 14);
+    const line2 = words.slice(bestSplit).join(' ').slice(0, 14);
+    const maxLen = Math.max(line1.length, line2.length);
+    return {
+      lines: [line1, line2],
+      fontSize: maxLen <= 7 ? 30 : maxLen <= 10 ? 25 : 21,
+    };
+  }
+  const single = clean.slice(0, 14);
+  return {
+    lines: [single],
+    fontSize: single.length <= 9 ? 28 : 22,
+  };
+}
+
 export const CozyArtSvg: React.FC<{
   id: string;
   name: string;
@@ -77,6 +127,92 @@ export const CozyArtSvg: React.FC<{
 }> = React.memo(({ id, name, category }) => {
   const safeId = `art-${(id || name || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const lower = `${id} ${name}`.toLowerCase();
+
+  // For any new/custom product (not one of the original 14 illustrated items),
+  // render the product's name in a cute rounded typography card matching the cozy navy vibe!
+  if (!BUILTIN_ART_IDS.has(id)) {
+    const picked = COLOR_THEMES[hashString(name || id) % COLOR_THEMES.length];
+    const { lines, fontSize } = splitArtLines(name);
+    const startY = lines.length === 1 ? 98 : 82;
+
+    return (
+      <svg viewBox="0 0 240 180" className="h-full w-full" aria-hidden="true">
+        <defs>
+          <radialGradient id={`${safeId}-bg`} cx="50%" cy="45%" r="68%">
+            <stop offset="0%" stopColor={picked.bg} />
+            <stop offset="100%" stopColor="#0D172B" />
+          </radialGradient>
+        </defs>
+        <rect width="240" height="180" fill={`url(#${safeId}-bg)`} />
+        {/* Soft decorative rounded inner frame */}
+        <rect
+          x="16"
+          y="16"
+          width="208"
+          height="148"
+          rx="18"
+          fill="none"
+          stroke={picked.bot}
+          strokeOpacity="0.22"
+          strokeWidth="2"
+        />
+        {/* Cozy little sparkles */}
+        <circle cx="42" cy="38" r="3" fill={picked.bot} opacity="0.55" />
+        <circle cx="198" cy="140" r="3.5" fill={picked.straw} opacity="0.55" />
+        <circle cx="194" cy="40" r="2.2" fill="#FFFFFF" opacity="0.4" />
+
+        {/* Cute rounded product name */}
+        <text
+          x="120"
+          y={startY}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fill="#060C18"
+          opacity="0.55"
+          transform="translate(0, 3)"
+          style={{
+            fontFamily: "'Fredoka', 'Siemreap', 'Poppins', sans-serif",
+            fontWeight: 600,
+            fontSize: `${fontSize}px`,
+          }}
+        >
+          {lines.map((line, i) => (
+            <tspan key={i} x="120" dy={i === 0 ? 0 : fontSize * 1.15}>
+              {line}
+            </tspan>
+          ))}
+        </text>
+        <text
+          x="120"
+          y={startY}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fill="#FFFDF8"
+          style={{
+            fontFamily: "'Fredoka', 'Siemreap', 'Poppins', sans-serif",
+            fontWeight: 600,
+            fontSize: `${fontSize}px`,
+          }}
+        >
+          {lines.map((line, i) => (
+            <tspan key={i} x="120" dy={i === 0 ? 0 : fontSize * 1.15}>
+              {line}
+            </tspan>
+          ))}
+        </text>
+
+        {/* Soft cozy smile accent underneath */}
+        <path
+          d="M84 134 Q120 144 156 134"
+          stroke={picked.straw}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.7"
+        />
+      </svg>
+    );
+  }
 
   // 1. Noodle (cozy steaming bowl + egg + chopsticks)
   if (id === 'food-noodle' || lower.includes('noodle') || lower.includes('ramen') || lower.includes('pho') || lower.includes('មី')) {
@@ -491,61 +627,27 @@ const ProductVisualInner: React.FC<ProductVisualProps> = ({
         />
       )}
 
-      {isGeneratingArt && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[#0B1324]/75 backdrop-blur-[2px]">
-          <Loader2 className="h-5 w-5 animate-spin text-[#38BDF8]" />
-          <span className="text-[10px] font-semibold text-[#38BDF8]">
-            Drawing...
-          </span>
-        </div>
-      )}
-
-      {editMode && (onChangePhoto || onGenerateArt) && (
+      {editMode && onChangePhoto && (
         <div className="absolute right-1.5 bottom-1.5 left-1.5 flex items-center justify-end gap-1">
-          {onGenerateArt && (
-            <button
-              type="button"
-              disabled={isGeneratingArt}
-              onClick={(e) => {
-                e.stopPropagation();
-                onGenerateArt();
-              }}
-              aria-label={`Generate AI art for ${product.name}`}
-              title="Generate custom cozy AI illustration"
-              className="flex h-7 items-center gap-1 rounded-lg bg-[#38BDF8]/90 px-2 text-[10px] font-semibold text-[#0B1324] backdrop-blur-sm hover:bg-[#7DD3FC] disabled:opacity-60"
-            >
-              {isGeneratingArt ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Sparkles className="h-3 w-3" />
-              )}
-              <span>AI</span>
-            </button>
-          )}
-
-          {onChangePhoto && (
-            <>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFile}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  fileRef.current?.click();
-                }}
-                aria-label={`Change photo for ${product.name}`}
-                className="flex h-7 items-center gap-1 rounded-lg bg-[#0B1324]/85 px-2 text-[10px] font-medium text-[#F1F5F9] backdrop-blur-sm hover:bg-[#38BDF8] hover:text-[#0B1324]"
-              >
-                <Camera className="h-3 w-3" />
-                <span>Photo</span>
-              </button>
-            </>
-          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFile}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              fileRef.current?.click();
+            }}
+            aria-label={`Change photo for ${product.name}`}
+            className="flex h-7 items-center gap-1 rounded-lg bg-[#0B1324]/85 px-2 text-[10px] font-medium text-[#F1F5F9] hover:bg-[#38BDF8] hover:text-[#0B1324]"
+          >
+            <Camera className="h-3 w-3" />
+            <span>Photo</span>
+          </button>
         </div>
       )}
     </div>
