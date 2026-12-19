@@ -685,12 +685,6 @@ export const ReportTab: React.FC<ReportTabProps> = ({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#263B63]/70 bg-[#13203A]/60 px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition-colors hover:border-[#34D399]/50 hover:text-[#34D399]"
           >
-            {autoSyncActive && (
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-[#34D399]"
-                aria-hidden="true"
-              />
-            )}
             <span>Google Sheet</span>
             <ExternalLink className="h-3 w-3" />
           </a>

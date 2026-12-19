@@ -8,13 +8,11 @@ import { User } from 'firebase/auth';
 import {
   BarChart3,
   Check,
-  CloudOff,
   FileSpreadsheet,
   Loader2,
   Lock,
   Package,
   Pencil,
-  RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
@@ -74,7 +72,6 @@ import {
   removeShiftNote,
   resetAllSalesOnline,
   restoreDefaultCatalogOnline,
-  saveStoreConfig,
   setProductStockOnline,
   subscribeProducts,
   subscribeShiftNotes,
@@ -903,37 +900,6 @@ export default function App() {
                 {config.displayCurrency === 'KHR' ? '៛ KHR' : '$ USD'}
               </button>
 
-              {/* Online Sync Status */}
-              <button
-                type="button"
-                onClick={() => runCloudWrite(() => saveStoreConfig(config))}
-                aria-label="Sync online"
-                className={`flex h-9 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold whitespace-nowrap ${
-                  syncStatus === 'error' || syncStatus === 'offline'
-                    ? 'bg-[#FB7185]/20 text-[#FB7185]'
-                    : 'bg-[#34D399]/15 text-[#34D399]'
-                }`}
-              >
-                {syncStatus === 'saving' || syncStatus === 'connecting' ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : syncStatus === 'error' || syncStatus === 'offline' ? (
-                  <CloudOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Check className="h-3.5 w-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {syncStatus === 'saving'
-                    ? 'Saving'
-                    : syncStatus === 'connecting'
-                    ? 'Syncing'
-                    : syncStatus === 'offline'
-                    ? 'Offline'
-                    : syncStatus === 'error'
-                    ? 'Retry'
-                    : 'Synced'}
-                </span>
-              </button>
-
               {/* Lowkey Google Sheets direct shortcut */}
               <a
                 href={
@@ -946,16 +912,9 @@ export default function App() {
                 rel="noopener noreferrer"
                 aria-label="Open Online Google Sheet"
                 title="Open Online Google Sheet"
-                className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
-                  autoSyncEnabled && hasLiveSheetChannel
-                    ? 'border-[#34D399]/40 bg-[#34D399]/10 text-[#34D399] hover:bg-[#34D399]/20'
-                    : 'border-[#263B63] bg-[#13203A] text-[#94A3B8] hover:text-[#F1F5F9]'
-                }`}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#263B63] bg-[#13203A] text-[#94A3B8] hover:text-[#F1F5F9]"
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                {autoSyncEnabled && hasLiveSheetChannel && (
-                  <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#34D399] ring-2 ring-[#0B1324]" />
-                )}
               </a>
 
               {/* Lock Button */}

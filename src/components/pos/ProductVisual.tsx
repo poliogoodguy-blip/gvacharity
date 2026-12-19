@@ -74,7 +74,7 @@ export const CozyArtSvg: React.FC<{
   id: string;
   name: string;
   category: PosCategory;
-}> = ({ id, name, category }) => {
+}> = React.memo(({ id, name, category }) => {
   const safeId = `art-${(id || name || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const lower = `${id} ${name}`.toLowerCase();
 
@@ -438,9 +438,9 @@ export const CozyArtSvg: React.FC<{
       )}
     </svg>
   );
-};
+});
 
-export const ProductVisual: React.FC<ProductVisualProps> = ({
+const ProductVisualInner: React.FC<ProductVisualProps> = ({
   product,
   aspectClass = 'aspect-[4/3]',
   editMode = false,
@@ -478,7 +478,7 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({
         <img
           src={customSrc}
           alt={product.name}
-          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover"
@@ -551,3 +551,15 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({
     </div>
   );
 };
+
+export const ProductVisual = React.memo(
+  ProductVisualInner,
+  (prev, next) =>
+    prev.product.id === next.product.id &&
+    prev.product.name === next.product.name &&
+    prev.product.category === next.product.category &&
+    prev.product.imageUrl === next.product.imageUrl &&
+    prev.aspectClass === next.aspectClass &&
+    prev.editMode === next.editMode &&
+    prev.isGeneratingArt === next.isGeneratingArt
+);

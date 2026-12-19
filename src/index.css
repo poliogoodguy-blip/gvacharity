@@ -25,6 +25,11 @@
     color: var(--ink);
   }
 
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   .font-display {
     font-family: var(--font-ui);
   }

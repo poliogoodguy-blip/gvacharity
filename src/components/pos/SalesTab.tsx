@@ -525,12 +525,12 @@ const SalesCard: React.FC<SalesCardProps> = ({
             isGeneratingArt={isGeneratingArt}
           />
           <span
-            className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold backdrop-blur-sm ${
+            className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold ${
               isOut
-                ? 'bg-[#FB7185]/90 text-[#0B1324]'
+                ? 'bg-[#FB7185] text-[#0B1324]'
                 : isLow
-                ? 'bg-[#FBBF24]/90 text-[#0B1324]'
-                : 'bg-[#0B1324]/80 text-[#34D399]'
+                ? 'bg-[#FBBF24] text-[#0B1324]'
+                : 'bg-[#0B1324]/90 text-[#34D399]'
             }`}
           >
             {currentStock <= 0 ? 'Out' : `${currentStock} left`}
@@ -541,7 +541,7 @@ const SalesCard: React.FC<SalesCardProps> = ({
           type="button"
           onClick={() => onSoldDelta(1)}
           aria-label={`Tap to sell 1 ${item.name}`}
-          className="relative block w-full cursor-pointer overflow-hidden rounded-xl text-left transition-transform active:scale-[0.98]"
+          className="relative block w-full cursor-pointer overflow-hidden rounded-xl text-left active:opacity-90"
         >
           <ProductVisual
             product={item}
@@ -550,12 +550,12 @@ const SalesCard: React.FC<SalesCardProps> = ({
           />
 
           <span
-            className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold backdrop-blur-sm ${
+            className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold ${
               isOut
-                ? 'bg-[#FB7185]/90 text-[#0B1324]'
+                ? 'bg-[#FB7185] text-[#0B1324]'
                 : isLow
-                ? 'bg-[#FBBF24]/90 text-[#0B1324]'
-                : 'bg-[#0B1324]/80 text-[#34D399]'
+                ? 'bg-[#FBBF24] text-[#0B1324]'
+                : 'bg-[#0B1324]/90 text-[#34D399]'
             }`}
           >
             {currentStock <= 0 ? 'Out' : `${currentStock} left`}
@@ -591,7 +591,7 @@ const SalesCard: React.FC<SalesCardProps> = ({
               onStep={() => applySoldStep(-1)}
               onRelease={flushSoldDelta}
               aria-label={`Hold or tap to remove 1 sold ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#1B2C4D] text-[#F1F5F9] hover:bg-[#263B63] active:scale-95 disabled:opacity-35"
+              className="flex h-10 items-center justify-center rounded-xl bg-[#1B2C4D] text-[#F1F5F9] active:bg-[#263B63] disabled:opacity-35"
             >
               <Minus className="h-4 w-4" />
             </RepeatButton>
@@ -599,7 +599,7 @@ const SalesCard: React.FC<SalesCardProps> = ({
               onStep={() => applySoldStep(1)}
               onRelease={flushSoldDelta}
               aria-label={`Hold or tap to sell 1 ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#38BDF8] font-mono-tabular text-sm font-bold text-[#0B1324] hover:bg-[#7DD3FC] active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-[#38BDF8] font-mono-tabular text-sm font-bold text-[#0B1324] active:bg-[#7DD3FC]"
             >
               +1
             </RepeatButton>
@@ -607,7 +607,7 @@ const SalesCard: React.FC<SalesCardProps> = ({
               onStep={() => applySoldStep(5)}
               onRelease={flushSoldDelta}
               aria-label={`Hold or tap to sell 5 ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#34D399]/18 font-mono-tabular text-xs font-bold text-[#34D399] hover:bg-[#34D399] hover:text-[#0B1324] active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-[#34D399]/18 font-mono-tabular text-xs font-bold text-[#34D399] active:bg-[#34D399] active:text-[#0B1324]"
             >
               +5
             </RepeatButton>
