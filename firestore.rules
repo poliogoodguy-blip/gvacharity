@@ -1,0 +1,221 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSharedStore(storeId) {
+      return storeId == 'gva-charity-2027';
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalMoney(val) {
+      return val == null || (val is number && val >= 0 && val <= 100000000);
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll([
+          'exchangeRate',
+          'extraExpensesKHR',
+          'displayCurrency',
+          'goalRevenueKHR',
+          'timerDurationSec',
+          'timerRemainingSec',
+          'timerRunning',
+          'timerStartedAtMs',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'exchangeRate',
+          'extraExpensesKHR',
+          'tipKHR',
+          'displayCurrency',
+          'goalRevenueKHR',
+          'expectedProfitPct',
+          'goalProfitSharePct',
+          'timerDurationSec',
+          'timerRemainingSec',
+          'timerRunning',
+          'timerStartedAtMs',
+          'googleSheetId',
+          'googleSheetUrl',
+          'googleSheetTabName',
+          'googleSheetLastSyncMs',
+          'googleAppsScriptUrl',
+          'updatedAt'
+        ])
+        && isValidNumberRange(data.exchangeRate, 1000, 10000)
+        && isValidNumberRange(data.extraExpensesKHR, 0, 100000000)
+        && (!('tipKHR' in data) || isValidNumberRange(data.tipKHR, 0, 100000000))
+        && data.displayCurrency in ['KHR', 'USD']
+        && isValidNumberRange(data.goalRevenueKHR, 0, 500000000)
+        && (!('expectedProfitPct' in data) || isValidNumberRange(data.expectedProfitPct, 0, 100))
+        && (!('goalProfitSharePct' in data) || isValidNumberRange(data.goalProfitSharePct, 0, 100))
+        && isValidNumberRange(data.timerDurationSec, 0, 604800)
+        && isValidNumberRange(data.timerRemainingSec, 0, 604800)
+        && data.timerRunning is bool
+        && isValidNumberRange(data.timerStartedAtMs, 0, 9999999999999)
+        && (!('googleSheetId' in data) || (data.googleSheetId is string && data.googleSheetId.size() <= 120))
+        && (!('googleSheetUrl' in data) || (data.googleSheetUrl is string && data.googleSheetUrl.size() <= 300))
+        && (!('googleSheetTabName' in data) || (data.googleSheetTabName is string && data.googleSheetTabName.size() <= 80))
+        && (!('googleSheetLastSyncMs' in data) || isValidNumberRange(data.googleSheetLastSyncMs, 0, 9999999999999))
+        && (!('googleAppsScriptUrl' in data) || (data.googleAppsScriptUrl is string && data.googleAppsScriptUrl.size() <= 400))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPosProduct(data, productId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'khmerName',
+          'category',
+          'priceKHR',
+          'priceLabel',
+          'costKHR',
+          'fixedProfitKHR',
+          'totalStock',
+          'soldQty',
+          'unitLabel',
+          'note',
+          'sortOrder',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'khmerName',
+          'category',
+          'priceKHR',
+          'priceLabel',
+          'costKHR',
+          'fixedProfitKHR',
+          'profitPct',
+          'imageUrl',
+          'totalStock',
+          'soldQty',
+          'unitLabel',
+          'note',
+          'sortOrder',
+          'updatedAt'
+        ])
+        && data.id == productId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.khmerName is string && data.khmerName.size() <= 80
+        && data.category in ['Foods', 'Snacks', 'Drinks', 'Accessories']
+        && isValidNumberRange(data.priceKHR, 0, 10000000)
+        && data.priceLabel is string && data.priceLabel.size() <= 40
+        && isOptionalMoney(data.costKHR)
+        && isOptionalMoney(data.fixedProfitKHR)
+        && (!('profitPct' in data) || data.profitPct == null || isValidNumberRange(data.profitPct, 0, 100))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 100000))
+        && isValidNumberRange(data.totalStock, 0, 100000)
+        && isValidNumberRange(data.soldQty, 0, 100000)
+        && data.unitLabel is string && data.unitLabel.size() <= 24
+        && data.note is string && data.note.size() <= 200
+        && isValidNumberRange(data.sortOrder, 0, 1000)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidShiftNote(data, noteId) {
+      return data.keys().hasAll(['id', 'text', 'timeLabel', 'createdAt'])
+        && data.keys().hasOnly(['id', 'text', 'timeLabel', 'createdAt'])
+        && data.id == noteId
+        && isValidId(data.id)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 32
+        && data.createdAt == request.time;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && isSharedStore(storeId);
+      allow create: if isValidId(storeId) && isSharedStore(storeId) && isValidStoreConfig(incoming());
+      allow update: if isValidId(storeId)
+        && isSharedStore(storeId)
+        && isValidStoreConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'exchangeRate',
+          'extraExpensesKHR',
+          'tipKHR',
+          'displayCurrency',
+          'goalRevenueKHR',
+          'expectedProfitPct',
+          'goalProfitSharePct',
+          'timerDurationSec',
+          'timerRemainingSec',
+          'timerRunning',
+          'timerStartedAtMs',
+          'googleSheetId',
+          'googleSheetUrl',
+          'googleSheetTabName',
+          'googleSheetLastSyncMs',
+          'googleAppsScriptUrl',
+          'updatedAt'
+        ]);
+
+      match /products/{productId} {
+        allow get: if isValidId(storeId) && isSharedStore(storeId) && isValidId(productId);
+        allow list: if isValidId(storeId) && isSharedStore(storeId) && request.query.limit <= 100;
+        allow create: if isValidId(storeId)
+          && isSharedStore(storeId)
+          && isValidId(productId)
+          && isValidPosProduct(incoming(), productId);
+        allow update: if isValidId(storeId)
+          && isSharedStore(storeId)
+          && isValidId(productId)
+          && isValidPosProduct(incoming(), productId)
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'khmerName',
+            'category',
+            'priceKHR',
+            'priceLabel',
+            'costKHR',
+            'fixedProfitKHR',
+            'profitPct',
+            'imageUrl',
+            'totalStock',
+            'soldQty',
+            'unitLabel',
+            'note',
+            'sortOrder',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(storeId) && isSharedStore(storeId) && isValidId(productId);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isValidId(storeId) && isSharedStore(storeId) && isValidId(noteId);
+        allow list: if isValidId(storeId) && isSharedStore(storeId) && request.query.limit <= 100;
+        allow create: if isValidId(storeId)
+          && isSharedStore(storeId)
+          && isValidId(noteId)
+          && isValidShiftNote(incoming(), noteId);
+        allow delete: if isValidId(storeId) && isSharedStore(storeId) && isValidId(noteId);
+      }
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Shared real-time settings, exchange rate, event timer, expenses, and expected profit target % for the charity stall POS.",
+      "type": "object",
+      "properties": {
+        "exchangeRate": { "type": "number" },
+        "extraExpensesKHR": { "type": "number" },
+        "displayCurrency": { "type": "string", "enum": ["KHR", "USD"] },
+        "goalRevenueKHR": { "type": "number" },
+        "expectedProfitPct": { "type": "number", "description": "Default 45% expected profit target of total sale revenue." },
+        "timerDurationSec": { "type": "number" },
+        "timerRemainingSec": { "type": "number" },
+        "timerRunning": { "type": "boolean" },
+        "timerStartedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "exchangeRate",
+        "extraExpensesKHR",
+        "displayCurrency",
+        "goalRevenueKHR",
+        "timerDurationSec",
+        "timerRemainingSec",
+        "timerRunning",
+        "timerStartedAtMs",
+        "updatedAt"
+      ]
+    },
+    "PosProduct": {
+      "title": "PosProduct",
+      "description": "Visual inventory item with stock, price in KHR, editable profit % (default 40%), optional photo URL, and live sold quantity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "khmerName": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Foods", "Snacks", "Drinks", "Accessories"] },
+        "priceKHR": { "type": "number" },
+        "priceLabel": { "type": "string", "maxLength": 40 },
+        "costKHR": { "type": "number" },
+        "fixedProfitKHR": { "type": "number" },
+        "profitPct": { "type": "number", "description": "Default 40% profit of price, editable inline and via multi-select." },
+        "imageUrl": { "type": "string", "maxLength": 100000 },
+        "totalStock": { "type": "number" },
+        "soldQty": { "type": "number" },
+        "unitLabel": { "type": "string", "maxLength": 24 },
+        "note": { "type": "string", "maxLength": 200 },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "khmerName",
+        "category",
+        "priceKHR",
+        "priceLabel",
+        "costKHR",
+        "fixedProfitKHR",
+        "totalStock",
+        "soldQty",
+        "unitLabel",
+        "note",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "ShiftNote": {
+      "title": "ShiftNote",
+      "description": "Short timestamped sales or event note shared across team devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "timeLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "text", "timeLabel", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Shared POS configuration for the stall."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/PosProduct" },
+      "description": "Individual product documents allowing conflict-free concurrent updates."
+    },
+    "/stores/{storeId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/ShiftNote" },
+      "description": "Timestamped team shift notes."
+    },
+    "/test/connection": {
+      "schema": "ConnectionCheck",
+      "description": "Startup Firestore connectivity probe."
+    }
+  }
+}
