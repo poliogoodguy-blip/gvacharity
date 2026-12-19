@@ -8,15 +8,90 @@ export const POS_CATEGORIES: PosCategory[] = [
   'Foods',
   'Snacks',
   'Drinks',
-  'Accessories',
+  'Others',
 ];
 
 export const CATEGORY_LABELS: Record<PosCategory, { en: string; km: string }> = {
   Foods: { en: 'Foods', km: 'អាហារ' },
   Snacks: { en: 'Snacks', km: 'អាហារសម្រន់' },
   Drinks: { en: 'Drinks', km: 'ភេសជ្ជៈ' },
-  Accessories: { en: 'Accessories', km: 'គ្រឿងតុបតែង' },
+  Others: { en: 'Others', km: 'ផ្សេងៗ' },
 };
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      if (a[i - 1] === b[j - 1]) {
+        dp[j] = prev;
+      } else {
+        dp[j] = 1 + Math.min(prev, dp[j], dp[j - 1]);
+      }
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+export function normalizePosCategory(raw: unknown): PosCategory | null {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  if (!s) return null;
+
+  if (s === 'foods' || s === 'food' || s === 'meal' || s === 'meals') return 'Foods';
+  if (s === 'snacks' || s === 'snack') return 'Snacks';
+  if (
+    s === 'drinks' ||
+    s === 'drink' ||
+    s === 'beverage' ||
+    s === 'beverages' ||
+    s === 'tea' ||
+    s === 'coffee'
+  ) {
+    return 'Drinks';
+  }
+  if (
+    s === 'others' ||
+    s === 'other' ||
+    s === 'accessories' ||
+    s === 'accessory' ||
+    s === 'misc'
+  ) {
+    return 'Others';
+  }
+
+  // Fuzzy match for minor typing mistakes (e.g. "fods", "snaks", "drnk", "othes")
+  const candidates: Array<{ target: string; cat: PosCategory }> = [
+    { target: 'foods', cat: 'Foods' },
+    { target: 'food', cat: 'Foods' },
+    { target: 'snacks', cat: 'Snacks' },
+    { target: 'snack', cat: 'Snacks' },
+    { target: 'drinks', cat: 'Drinks' },
+    { target: 'drink', cat: 'Drinks' },
+    { target: 'others', cat: 'Others' },
+    { target: 'other', cat: 'Others' },
+  ];
+
+  let bestCat: PosCategory | null = null;
+  let bestDist = Infinity;
+  for (const c of candidates) {
+    const d = levenshteinDistance(s, c.target);
+    if (d < bestDist) {
+      bestDist = d;
+      bestCat = c.cat;
+    }
+  }
+
+  const maxAllowed = s.length >= 5 ? 2 : 1;
+  return bestDist <= maxAllowed ? bestCat : null;
+}
 
 export const USER_SHEET_ID = '1eBhSZsOTneEo015ODy4ZjDUD6XyQblZncU6YncNZAsc';
 export const USER_SHEET_URL =
@@ -269,23 +344,40 @@ export const INITIAL_POS_PRODUCTS: PosProduct[] = [
     sortOrder: 13,
   },
 
-  // 4. Accessories
+  // 4. Others (Lego, Keychain)
   {
-    id: 'acc-lego-keychains',
-    name: 'Lego, Keychains, Others',
-    khmerName: 'ឡេហ្គោ · បន្តោងសោ',
-    category: 'Accessories',
+    id: 'other-lego',
+    name: 'Lego',
+    khmerName: 'ឡេហ្គោ',
+    category: 'Others',
+    priceKHR: 3500,
+    priceLabel: '3,500៛',
+    costKHR: 2000,
+    fixedProfitKHR: null,
+    profitPct: 42.9,
+    imageUrl: '',
+    totalStock: 20,
+    soldQty: 0,
+    unitLabel: 'pc',
+    note: '',
+    sortOrder: 14,
+  },
+  {
+    id: 'other-keychain',
+    name: 'Keychain',
+    khmerName: 'បន្តោងសោ',
+    category: 'Others',
     priceKHR: 1500,
-    priceLabel: '1,500៛+',
-    costKHR: null,
+    priceLabel: '1,500៛',
+    costKHR: 900,
     fixedProfitKHR: null,
     profitPct: DEFAULT_ITEM_PROFIT_PCT,
     imageUrl: '',
-    totalStock: 45,
+    totalStock: 58,
     soldQty: 0,
-    unitLabel: 'item',
+    unitLabel: 'pc',
     note: '',
-    sortOrder: 14,
+    sortOrder: 15,
   },
 ];
 

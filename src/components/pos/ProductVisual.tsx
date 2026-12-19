@@ -84,6 +84,8 @@ const BUILTIN_ART_IDS = new Set([
   'drink-lemon-tea',
   'drink-coffee',
   'drink-milk',
+  'other-lego',
+  'other-keychain',
   'acc-lego-keychains',
 ]);
 
@@ -127,10 +129,15 @@ export const CozyArtSvg: React.FC<{
 }> = React.memo(({ id, name, category }) => {
   const safeId = `art-${(id || name || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const lower = `${id} ${name}`.toLowerCase();
+  const cleanNameLower = name.trim().toLowerCase();
+  const isBuiltinLegoOrKeychain =
+    cleanNameLower === 'lego' ||
+    cleanNameLower === 'keychain' ||
+    cleanNameLower === 'keychains';
 
-  // For any new/custom product (not one of the original 14 illustrated items),
+  // For any new/custom product (not one of the original illustrated items),
   // render the product's name in a cute rounded typography card matching the cozy navy vibe!
-  if (!BUILTIN_ART_IDS.has(id)) {
+  if (!BUILTIN_ART_IDS.has(id) && !isBuiltinLegoOrKeychain) {
     const picked = COLOR_THEMES[hashString(name || id) % COLOR_THEMES.length];
     const { lines, fontSize } = splitArtLines(name);
     const startY = lines.length === 1 ? 98 : 82;
@@ -431,17 +438,54 @@ export const CozyArtSvg: React.FC<{
     );
   }
 
-  // 8. Accessories (Lego, Keychains, Others)
+  // 8a. Lego (dedicated cozy stacked Lego bricks)
+  if (id === 'other-lego' || cleanNameLower === 'lego' || (lower.includes('lego') && !lower.includes('keychain'))) {
+    return (
+      <svg viewBox="0 0 240 180" className="h-full w-full" aria-hidden="true">
+        <defs>
+          <radialGradient id={`${safeId}-bg`} cx="50%" cy="45%" r="65%">
+            <stop offset="0%" stopColor="#26254A" />
+            <stop offset="100%" stopColor="#0D172B" />
+          </radialGradient>
+        </defs>
+        <rect width="240" height="180" fill={`url(#${safeId}-bg)`} />
+        <ellipse cx="120" cy="144" rx="68" ry="12" fill="#060C18" opacity="0.55" />
+        {/* Bottom teal/blue brick */}
+        <g transform="translate(128,112) rotate(4)">
+          <rect x="-46" y="-14" width="92" height="36" rx="8" fill="#0284C7" />
+          <rect x="-36" y="-22" width="18" height="10" rx="4" fill="#38BDF8" />
+          <rect x="-9" y="-22" width="18" height="10" rx="4" fill="#38BDF8" />
+          <rect x="18" y="-22" width="18" height="10" rx="4" fill="#38BDF8" />
+          <rect x="-40" y="-8" width="80" height="7" rx="3.5" fill="#7DD3FC" opacity="0.35" />
+        </g>
+        {/* Top coral/red brick */}
+        <g transform="translate(106,74) rotate(-8)">
+          <rect x="-44" y="-14" width="88" height="36" rx="8" fill="#E11D48" />
+          <rect x="-34" y="-22" width="18" height="10" rx="4" fill="#FB7185" />
+          <rect x="-7" y="-22" width="18" height="10" rx="4" fill="#FB7185" />
+          <rect x="20" y="-22" width="18" height="10" rx="4" fill="#FB7185" />
+          <rect x="-38" y="-8" width="76" height="7" rx="3.5" fill="#FDA4AF" opacity="0.4" />
+        </g>
+        {/* Little golden accent brick */}
+        <circle cx="176" cy="54" r="10" fill="#FBBF24" />
+        <circle cx="176" cy="54" r="4.5" fill="#FEF3C7" />
+      </svg>
+    );
+  }
+
+  // 8b. Keychain (cozy cloud & star keychain charm)
   if (
+    id === 'other-keychain' ||
+    cleanNameLower === 'keychain' ||
+    cleanNameLower === 'keychains' ||
     id === 'acc-lego-keychains' ||
-    category === 'Accessories' ||
-    lower.includes('lego') ||
+    category === 'Others' ||
     lower.includes('keychain') ||
     lower.includes('charm') ||
     lower.includes('toy') ||
     lower.includes('sticker')
   ) {
-    const isAlt = id !== 'acc-lego-keychains' && hashString(name || id) % 2 === 1;
+    const isAlt = id !== 'other-keychain' && hashString(name || id) % 2 === 1;
     return (
       <svg viewBox="0 0 240 180" className="h-full w-full" aria-hidden="true">
         <defs>
@@ -451,27 +495,34 @@ export const CozyArtSvg: React.FC<{
           </radialGradient>
         </defs>
         <rect width="240" height="180" fill={`url(#${safeId}-bg)`} />
-        <ellipse cx="120" cy="146" rx="68" ry="11" fill="#060C18" opacity="0.5" />
-        {/* Lego brick keychain */}
-        <g transform="translate(80,96) rotate(-14)">
-          <circle cx="0" cy="-42" r="11" fill="none" stroke="#CBD5E1" strokeWidth="4" />
-          <rect x="-24" y="-26" width="48" height="58" rx="8" fill={isAlt ? '#A78BFA' : '#FB7185'} />
-          <rect x="-14" y="-12" width="12" height="12" rx="4" fill="#FFFFFF" opacity="0.32" />
-          <rect x="4" y="-12" width="12" height="12" rx="4" fill="#FFFFFF" opacity="0.32" />
-          <rect x="-14" y="8" width="12" height="12" rx="4" fill="#FFFFFF" opacity="0.32" />
-          <rect x="4" y="8" width="12" height="12" rx="4" fill="#FFFFFF" opacity="0.32" />
+        <ellipse cx="120" cy="146" rx="58" ry="10" fill="#060C18" opacity="0.5" />
+        {/* Keyring */}
+        <circle cx="120" cy="44" r="15" fill="none" stroke="#CBD5E1" strokeWidth="4.5" />
+        <circle cx="120" cy="44" r="10" fill="none" stroke="#94A3B8" strokeWidth="2" />
+        <line x1="120" y1="59" x2="120" y2="74" stroke="#CBD5E1" strokeWidth="4" strokeLinecap="round" />
+        {/* Cozy cloud charm */}
+        <g transform="translate(120,104) rotate(-4)">
+          <path
+            d="M-38 22 C-54 22 -54 -6 -30 -6 C-24 -28 12 -30 20 -8 C42 -10 50 22 28 22 Z"
+            fill={isAlt ? '#A78BFA' : '#38BDF8'}
+          />
+          <path
+            d="M-28 -2 Q-10 -18 12 -10"
+            stroke="#FFFFFF"
+            strokeWidth="3.5"
+            fill="none"
+            strokeLinecap="round"
+            opacity="0.4"
+          />
+          <circle cx="-12" cy="4" r="3.5" fill="#0B1324" />
+          <circle cx="10" cy="4" r="3.5" fill="#0B1324" />
+          <circle cx="-19" cy="9" r="3.5" fill="#FB7185" opacity="0.65" />
+          <circle cx="17" cy="9" r="3.5" fill="#FB7185" opacity="0.65" />
+          <path d="M-5 11 Q-1 16 4 11" stroke="#0B1324" strokeWidth="2.8" fill="none" strokeLinecap="round" />
         </g>
-        {/* Cozy star / cloud charm */}
-        <g transform="translate(154,94) rotate(12)">
-          <circle cx="0" cy="-40" r="10" fill="none" stroke="#CBD5E1" strokeWidth="3.5" />
-          <path d="M-28 18 C-40 18 -40 -4 -22 -4 C-18 -20 8 -22 14 -6 C30 -8 36 18 20 18 Z" fill="#38BDF8" />
-          <circle cx="-10" cy="2" r="3" fill="#0B1324" />
-          <circle cx="6" cy="2" r="3" fill="#0B1324" />
-          <path d="M-5 8 Q-2 12 2 8" stroke="#0B1324" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-        </g>
-        {/* Little golden star */}
-        <circle cx="122" cy="48" r="9" fill="#FBBF24" />
-        <circle cx="122" cy="48" r="4" fill="#FEF3C7" />
+        {/* Little golden star charm */}
+        <circle cx="164" cy="70" r="9" fill="#FBBF24" />
+        <circle cx="164" cy="70" r="4" fill="#FEF3C7" />
       </svg>
     );
   }

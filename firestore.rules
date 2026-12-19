@@ -120,7 +120,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.khmerName is string && data.khmerName.size() <= 80
-        && data.category in ['Foods', 'Snacks', 'Drinks', 'Accessories']
+        && data.category in ['Foods', 'Snacks', 'Drinks', 'Others', 'Accessories']
         && isValidNumberRange(data.priceKHR, 0, 10000000)
         && data.priceLabel is string && data.priceLabel.size() <= 40
         && isOptionalMoney(data.costKHR)

@@ -130,6 +130,7 @@ export default function App() {
   const lastPushedHashRef = useRef('');
   const pushTimerRef = useRef<number | null>(null);
   const bridgeAutoInitializedRef = useRef(false);
+  const initialSheetPullDoneRef = useRef(false);
   const productsRef = useRef<PosProduct[]>(products);
   const configRef = useRef<StoreConfig>(config);
 
@@ -328,6 +329,7 @@ export default function App() {
           currentConfig.extraExpensesKHR
         );
         bridgeAutoInitializedRef.current = true;
+        initialSheetPullDoneRef.current = true;
         await runCloudWrite(() =>
           patchStoreConfig({
             googleAppsScriptUrl: scriptUrl,
@@ -362,6 +364,7 @@ export default function App() {
       pushTimerRef.current = null;
     }
     bridgeAutoInitializedRef.current = false;
+    initialSheetPullDoneRef.current = false;
     setAutoSyncEnabled(false);
     lastPushedHashRef.current = '';
     await runCloudWrite(() =>
@@ -537,9 +540,18 @@ export default function App() {
             changedProducts.length === 1 ? '' : 's'
           } from ${sourceLabel}.`
         );
-      } else if (!quietIfNoChange) {
-        setSheetSyncState('synced');
-        setSheetSyncMessage(`POS is already up to date with ${sourceLabel}.`);
+      } else {
+        if (!lastPushedHashRef.current) {
+          lastPushedHashRef.current = computeCatalogSyncHash(
+            items,
+            cfg.exchangeRate,
+            cfg.extraExpensesKHR
+          );
+        }
+        if (!quietIfNoChange) {
+          setSheetSyncState('synced');
+          setSheetSyncMessage(`POS is already up to date with ${sourceLabel}.`);
+        }
       }
     },
     []
@@ -560,8 +572,39 @@ export default function App() {
       try {
         if (canBridge && cfg.googleAppsScriptUrl) {
           const pulled = await pullFromBridge(cfg.googleAppsScriptUrl);
+          let rowsToApply = pulled.rows;
+
+          // If the deployed Apps Script is an older copy without Category support,
+          // quietly supplement Category values from the public sheet CSV if readable.
+          if (
+            rowsToApply.length > 0 &&
+            rowsToApply.every((r) => r.category === null) &&
+            cfg.googleSheetId
+          ) {
+            try {
+              const pub = await pullCatalogFromPublicSheet(cfg.googleSheetId);
+              const catByName = new Map<string, PosCategory>();
+              pub.rows.forEach((pr) => {
+                if (pr.category) {
+                  catByName.set(pr.name.trim().toLowerCase(), pr.category);
+                }
+              });
+              if (catByName.size > 0) {
+                rowsToApply = rowsToApply.map((r, i) => ({
+                  ...r,
+                  category:
+                    catByName.get(r.name.trim().toLowerCase()) ??
+                    pub.rows[i]?.category ??
+                    null,
+                }));
+              }
+            } catch {
+              // Sheet is not public — ignore silently
+            }
+          }
+
           await applyPulledRows(
-            pulled.rows,
+            rowsToApply,
             quietIfNoChange,
             pulled.tabName || 'Google Sheet'
           );
@@ -574,8 +617,18 @@ export default function App() {
           await applyPulledRows(pulled.rows, quietIfNoChange, pulled.tabName);
         }
       } catch (err) {
-        handleSheetsError(err);
+        if (!quietIfNoChange) {
+          handleSheetsError(err);
+        }
       } finally {
+        initialSheetPullDoneRef.current = true;
+        if (!lastPushedHashRef.current) {
+          lastPushedHashRef.current = computeCatalogSyncHash(
+            productsRef.current,
+            configRef.current.exchangeRate,
+            configRef.current.extraExpensesKHR
+          );
+        }
         syncBusyRef.current = false;
       }
     },
@@ -607,6 +660,7 @@ export default function App() {
       pushTimerRef.current = null;
     }
     bridgeAutoInitializedRef.current = false;
+    initialSheetPullDoneRef.current = false;
     setAutoSyncEnabled(false);
     lastPushedHashRef.current = '';
     await runCloudWrite(() =>
@@ -626,9 +680,27 @@ export default function App() {
     Boolean(config.googleAppsScriptUrl) ||
     Boolean(googleToken && config.googleSheetId);
 
+  // Pull from Google Sheets once on startup BEFORE any auto-push runs
+  useEffect(() => {
+    if (
+      isLoading ||
+      !autoSyncEnabled ||
+      !hasLiveSheetChannel ||
+      initialSheetPullDoneRef.current
+    ) {
+      return;
+    }
+    void pullFromSheetInternal(true);
+  }, [isLoading, autoSyncEnabled, hasLiveSheetChannel, pullFromSheetInternal]);
+
   // Auto-Sync: Push POS changes -> Google Sheets (debounced 1.5s)
   useEffect(() => {
-    if (!autoSyncEnabled || !hasLiveSheetChannel || isLoading) {
+    if (
+      !autoSyncEnabled ||
+      !hasLiveSheetChannel ||
+      isLoading ||
+      !initialSheetPullDoneRef.current
+    ) {
       return;
     }
     const nextHash = computeCatalogSyncHash(

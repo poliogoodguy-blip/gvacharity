@@ -20,6 +20,7 @@ import {
   DEFAULT_ITEM_PROFIT_PCT,
   DEFAULT_STORE_CONFIG,
   INITIAL_POS_PRODUCTS,
+  normalizePosCategory,
 } from '../data/initialCatalog';
 import { PosProduct, ShiftNote, StoreConfig } from '../types/pos';
 import { db, handleFirestoreError, OperationType, STORE_ID } from './firebase';
@@ -45,7 +46,7 @@ function toFirestoreProduct(p: PosProduct) {
     id: sanitizeString(p.id, 64),
     name: sanitizeString(p.name.trim() || 'Item', 80),
     khmerName: sanitizeString(p.khmerName ?? '', 80),
-    category: p.category,
+    category: normalizePosCategory(p.category) ?? 'Foods',
     priceKHR: clampNum(p.priceKHR, 0, 10000000),
     priceLabel: sanitizeString(
       p.priceLabel || `${Math.round(p.priceKHR).toLocaleString()}៛`,
@@ -167,7 +168,7 @@ function parseProductData(data: Record<string, unknown>): PosProduct {
     id: String(data.id ?? ''),
     name: String(data.name ?? 'Item'),
     khmerName: String(data.khmerName ?? ''),
-    category: (data.category as PosProduct['category']) || 'Foods',
+    category: normalizePosCategory(data.category) ?? 'Foods',
     priceKHR: typeof data.priceKHR === 'number' ? data.priceKHR : 0,
     priceLabel: String(data.priceLabel ?? ''),
     costKHR: typeof data.costKHR === 'number' ? data.costKHR : null,
@@ -206,13 +207,63 @@ export async function ensureStoreSeeded(): Promise<void> {
       await setDoc(storeRef(), toFirestoreConfig(DEFAULT_STORE_CONFIG));
     }
 
-    const existingProducts = await getDocs(query(productsCol(), limit(5)));
+    const existingProducts = await getDocs(query(productsCol(), limit(100)));
     if (existingProducts.empty) {
       const batch = writeBatch(db);
       INITIAL_POS_PRODUCTS.forEach((p) => {
         batch.set(productRef(p.id), toFirestoreProduct(p));
       });
       await batch.commit();
+    } else {
+      const docs = existingProducts.docs;
+      const legacyCombined = docs.find((d) => d.id === 'acc-lego-keychains');
+      const accessoriesDocs = docs.filter(
+        (d) =>
+          d.id !== 'acc-lego-keychains' &&
+          String(d.data().category ?? '').trim().toLowerCase() === 'accessories'
+      );
+
+      if (legacyCombined || accessoriesDocs.length > 0) {
+        const batch = writeBatch(db);
+
+        accessoriesDocs.forEach((d) => {
+          batch.update(d.ref, {
+            category: 'Others',
+            updatedAt: serverTimestamp(),
+          });
+        });
+
+        if (legacyCombined) {
+          batch.delete(legacyCombined.ref);
+          const hasLego = docs.some(
+            (d) =>
+              d.id !== 'acc-lego-keychains' &&
+              /\blego\b/i.test(String(d.data().name ?? ''))
+          );
+          const hasKeychain = docs.some(
+            (d) =>
+              d.id !== 'acc-lego-keychains' &&
+              /keychain/i.test(String(d.data().name ?? ''))
+          );
+
+          if (!hasLego) {
+            const legoSeed = INITIAL_POS_PRODUCTS.find((p) => p.id === 'other-lego');
+            if (legoSeed) {
+              batch.set(productRef(legoSeed.id), toFirestoreProduct(legoSeed));
+            }
+          }
+          if (!hasKeychain) {
+            const keychainSeed = INITIAL_POS_PRODUCTS.find(
+              (p) => p.id === 'other-keychain'
+            );
+            if (keychainSeed) {
+              batch.set(productRef(keychainSeed.id), toFirestoreProduct(keychainSeed));
+            }
+          }
+        }
+
+        await batch.commit();
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, storePath);

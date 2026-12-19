@@ -825,7 +825,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
             <h3 className="text-base font-semibold text-[#F1F5F9]">
               {confirmAction === 'sales'
                 ? 'Reset all daily sales to 0?'
-                : 'Restore default 14-item menu?'}
+                : 'Restore default menu?'}
             </h3>
             <p className="mt-1.5 text-sm text-[#94A3B8]">
               This updates all connected devices immediately.

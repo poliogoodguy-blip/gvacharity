@@ -437,6 +437,15 @@ export const GoogleSheetsPanel: React.FC<GoogleSheetsPanelProps> = ({
               <Download className="h-3.5 w-3.5 text-[#34D399]" />
               <span>Pull from Sheet Now</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleCopyScript}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#263B63] bg-[#13203A] px-3 py-2 text-xs font-semibold text-[#94A3B8] hover:border-[#38BDF8]/50 hover:text-[#38BDF8]"
+            >
+              {copiedScript ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedScript ? 'Copied Updated Script!' : 'Copy Updated Script'}</span>
+            </button>
           </div>
         )}
       </div>
@@ -593,7 +602,7 @@ export const GoogleSheetsPanel: React.FC<GoogleSheetsPanelProps> = ({
               {confirm.type === 'save_link'
                 ? 'Saves this online Google Sheet link for the whole team so clicking "Open Online Google Sheet" opens it directly.'
                 : confirm.type === 'connect_bridge'
-                ? `Connects your sheet bridge, writes ${productCount} items into Product Name, Original Price, Price, Total Stock, and Sale(s) (no images, styling untouched), and enables 2-way auto-sync for all devices.`
+                ? `Connects your sheet bridge, writes ${productCount} items into Product Name, Category, Original Price, Price, Total Stock, and Sale(s) (no images, styling untouched), and enables 2-way auto-sync for all devices.`
                 : confirm.type === 'disconnect_bridge'
                 ? 'Stops automatic bridge sync. Your Google Sheet data and file stay untouched.'
                 : confirm.type === 'create'
@@ -601,7 +610,7 @@ export const GoogleSheetsPanel: React.FC<GoogleSheetsPanelProps> = ({
                 : confirm.type === 'connect'
                 ? `Writes ${productCount} items to your spreadsheet while keeping all your styling intact.`
                 : confirm.type === 'push'
-                ? `Writes ${productCount} items (Product Name, Original Price, Price, Total Stock, Sale(s)) to Google Sheets without changing your font, colors, or formulas, and without adding images.`
+                ? `Writes ${productCount} items (Product Name, Category, Original Price, Price, Total Stock, Sale(s)) to Google Sheets without changing your font, colors, dropdowns, or formulas, and without adding images.`
                 : confirm.type === 'public_pull'
                 ? 'Reads your public spreadsheet and updates matching items in the POS while keeping all product images.'
                 : confirm.type === 'pull'

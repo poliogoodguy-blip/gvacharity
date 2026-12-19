@@ -89,7 +89,8 @@ export const SalesTab: React.FC<SalesTabProps> = ({
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
-        p.khmerName.toLowerCase().includes(q)
+        p.khmerName.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
       );
     });
   }, [products, selectedCat, searchQuery]);
@@ -673,6 +674,23 @@ const SalesCard: React.FC<SalesCardProps> = ({
               />
             </label>
           </div>
+          <select
+            value={item.category}
+            onChange={(e) =>
+              onSaveProduct({
+                ...item,
+                category: e.target.value as PosCategory,
+              })
+            }
+            aria-label={`Category for ${item.name}`}
+            className="w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-xs text-[#F1F5F9]"
+          >
+            {POS_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
         </div>
       )}
     </div>

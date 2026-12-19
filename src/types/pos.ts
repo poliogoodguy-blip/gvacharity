@@ -1,4 +1,4 @@
-export type PosCategory = 'Foods' | 'Snacks' | 'Drinks' | 'Accessories';
+export type PosCategory = 'Foods' | 'Snacks' | 'Drinks' | 'Others';
 
 export type DisplayCurrency = 'KHR' | 'USD';
 
