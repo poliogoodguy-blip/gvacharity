@@ -252,7 +252,6 @@ const StockCard: React.FC<StockCardProps> = ({
   const [nameDraft, setNameDraft] = useState(item.name);
   const [origDraft, setOrigDraft] = useState(String(Math.round(econ.unitCostKHR)));
   const [priceDraft, setPriceDraft] = useState(String(item.priceKHR));
-  const [profitDraft, setProfitDraft] = useState(String(Math.round(econ.effectivePct)));
 
   useEffect(() => {
     setStockDraft(String(Math.max(0, item.totalStock + pendingDelta)));
@@ -263,7 +262,6 @@ const StockCard: React.FC<StockCardProps> = ({
     setNameDraft(item.name);
     setOrigDraft(String(Math.round(latestEcon.unitCostKHR)));
     setPriceDraft(String(item.priceKHR));
-    setProfitDraft(String(Math.round(latestEcon.effectivePct)));
   }, [item.name, item.priceKHR, item.costKHR, item.fixedProfitKHR, item.profitPct]);
 
   const commitOrigPrice = (raw: string) => {
@@ -401,7 +399,7 @@ const StockCard: React.FC<StockCardProps> = ({
                 {formatUSD(item.priceKHR / exchangeRate)}
               </p>
               <p className="font-mono-tabular mt-0.5 text-[11px] text-[#34D399]">
-                +{formatKHR(econ.unitProfitKHR)} ({Math.round(econ.effectivePct)}%)
+                Profit: +{formatKHR(econ.unitProfitKHR)}
               </p>
             </>
           ) : (
@@ -419,7 +417,7 @@ const StockCard: React.FC<StockCardProps> = ({
                 aria-label="Edit product name"
                 className="w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-xs font-semibold text-[#F1F5F9] focus:border-[#38BDF8] focus:outline-none"
               />
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 gap-1.5">
                 <label className="block">
                   <span className="text-[9px] text-[#94A3B8]">Orig ៛</span>
                   <input
@@ -433,7 +431,7 @@ const StockCard: React.FC<StockCardProps> = ({
                       if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                     }}
                     aria-label="Edit original price in KHR"
-                    className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-1.5 py-1 text-[11px] font-semibold text-[#FBBF24]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-[11px] font-semibold text-[#FBBF24]"
                   />
                 </label>
                 <label className="block">
@@ -448,41 +446,32 @@ const StockCard: React.FC<StockCardProps> = ({
                       const num = Math.max(0, Math.round(parseFloat(priceDraft) || 0));
                       if (num !== item.priceKHR) {
                         const keepPlus = item.priceLabel.includes('+');
+                        const currentCost = Math.round(getUnitEconomics(item).unitCostKHR);
+                        const nextPct =
+                          num > 0
+                            ? Math.max(
+                                0,
+                                Math.min(100, Math.round(((num - currentCost) / num) * 1000) / 10)
+                              )
+                            : 0;
                         onSaveProduct({
                           ...item,
                           priceKHR: num,
                           priceLabel: keepPlus ? `${formatKHR(num)}+` : formatKHR(num),
-                        });
-                      }
-                    }}
-                    aria-label="Edit price in KHR"
-                    className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-1.5 py-1 text-[11px] font-semibold text-[#38BDF8]"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[9px] text-[#94A3B8]">Profit %</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={profitDraft}
-                    onChange={(e) => setProfitDraft(e.target.value)}
-                    onBlur={() => {
-                      const num = Math.max(0, Math.min(100, parseFloat(profitDraft) || 0));
-                      if (num !== Math.round(econ.effectivePct)) {
-                        onSaveProduct({
-                          ...item,
-                          profitPct: num,
-                          costKHR: null,
+                          costKHR: item.costKHR ?? currentCost,
                           fixedProfitKHR: null,
+                          profitPct: nextPct,
                         });
                       }
                     }}
-                    aria-label="Edit profit percent"
-                    className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-1.5 py-1 text-[11px] font-semibold text-[#34D399]"
+                    aria-label="Edit selling price in KHR"
+                    className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-[11px] font-semibold text-[#38BDF8]"
                   />
                 </label>
               </div>
+              <p className="font-mono-tabular text-[10px] text-[#34D399]">
+                Auto Profit: +{formatKHR(econ.unitProfitKHR)}
+              </p>
               <select
                 value={item.category}
                 onChange={(e) =>

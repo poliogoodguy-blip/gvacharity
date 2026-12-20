@@ -28,7 +28,6 @@ import { CozyArtSvg } from './components/pos/ProductVisual';
 import { ReportTab } from './components/pos/ReportTab';
 import { SalesTab } from './components/pos/SalesTab';
 import {
-  DEFAULT_ITEM_PROFIT_PCT,
   DEFAULT_STORE_CONFIG,
   formatKHR,
   formatUSD,
@@ -47,6 +46,7 @@ import {
   createGvaSpreadsheet,
   DEFAULT_TAB_NAME,
   diffSheetRowsIntoProducts,
+  mergeTwoTabRows,
   pullCatalogFromPublicSheet,
   pullCatalogFromSheet,
   pullFromBridge,
@@ -59,7 +59,6 @@ import {
   addShiftNote,
   bulkAddStockOnline,
   bulkDeleteProductsOnline,
-  bulkUpdateProfitPctOnline,
   bulkUpsertProducts,
   ensureStoreSeeded,
   incrementProductSold,
@@ -105,7 +104,6 @@ export default function App() {
   // Floating Pencil Edit Mode + Multi-select
   const [editMode, setEditMode] = useState<boolean>(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkProfitDraft, setBulkProfitDraft] = useState<string>('40');
 
   // Quick Add Item Modal (triggered from Edit Mode or Add Product button)
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -114,7 +112,6 @@ export default function App() {
   const [newOrigPrice, setNewOrigPrice] = useState<string>('');
   const [newPrice, setNewPrice] = useState<string>('2000');
   const [newStock, setNewStock] = useState<string>('20');
-  const [newProfitPct, setNewProfitPct] = useState<string>('40');
   const [newUnit, setNewUnit] = useState<string>('pc');
 
   // Google Sheets Two-Way Sync (in-memory OAuth token only)
@@ -130,6 +127,7 @@ export default function App() {
   const lastPushedHashRef = useRef('');
   const pushTimerRef = useRef<number | null>(null);
   const bridgeAutoInitializedRef = useRef(false);
+  const bridgeNeedsV2UpdateRef = useRef(false);
   const initialSheetPullDoneRef = useRef(false);
   const productsRef = useRef<PosProduct[]>(products);
   const configRef = useRef<StoreConfig>(config);
@@ -322,13 +320,19 @@ export default function App() {
       try {
         const currentProducts = productsRef.current;
         const currentConfig = configRef.current;
-        const res = await pushToBridge(scriptUrl, currentProducts);
+        const res = await pushToBridge(
+          scriptUrl,
+          currentProducts,
+          currentConfig.tipKHR ?? 0
+        );
         lastPushedHashRef.current = computeCatalogSyncHash(
           currentProducts,
           currentConfig.exchangeRate,
-          currentConfig.extraExpensesKHR
+          currentConfig.extraExpensesKHR,
+          currentConfig.tipKHR ?? 0
         );
         bridgeAutoInitializedRef.current = true;
+        bridgeNeedsV2UpdateRef.current = res.scriptVersion !== 2;
         initialSheetPullDoneRef.current = true;
         await runCloudWrite(() =>
           patchStoreConfig({
@@ -384,11 +388,16 @@ export default function App() {
     try {
       const currentProducts = productsRef.current;
       const currentConfig = configRef.current;
-      const created = await createGvaSpreadsheet(googleToken, currentProducts);
+      const created = await createGvaSpreadsheet(
+        googleToken,
+        currentProducts,
+        currentConfig.tipKHR ?? 0
+      );
       lastPushedHashRef.current = computeCatalogSyncHash(
         currentProducts,
         currentConfig.exchangeRate,
-        currentConfig.extraExpensesKHR
+        currentConfig.extraExpensesKHR,
+        currentConfig.tipKHR ?? 0
       );
       await runCloudWrite(() =>
         patchStoreConfig({
@@ -423,11 +432,13 @@ export default function App() {
           spreadsheetId,
           tabName: tabInfo.tabName,
           products: currentProducts,
+          tipKHR: currentConfig.tipKHR ?? 0,
         });
         lastPushedHashRef.current = computeCatalogSyncHash(
           currentProducts,
           currentConfig.exchangeRate,
-          currentConfig.extraExpensesKHR
+          currentConfig.extraExpensesKHR,
+          currentConfig.tipKHR ?? 0
         );
         await runCloudWrite(() =>
           patchStoreConfig({
@@ -462,23 +473,32 @@ export default function App() {
       const hash = computeCatalogSyncHash(
         items,
         cfg.exchangeRate,
-        cfg.extraExpensesKHR
+        cfg.extraExpensesKHR,
+        cfg.tipKHR ?? 0
       );
       if (silentIfUnchanged && hash === lastPushedHashRef.current) return;
+      if (silentIfUnchanged && canBridge && bridgeNeedsV2UpdateRef.current) return;
 
       syncBusyRef.current = true;
       setSheetSyncState('syncing');
       try {
         if (canBridge && cfg.googleAppsScriptUrl) {
-          const res = await pushToBridge(cfg.googleAppsScriptUrl, items);
+          const res = await pushToBridge(
+            cfg.googleAppsScriptUrl,
+            items,
+            cfg.tipKHR ?? 0
+          );
           lastPushedHashRef.current = hash;
+          bridgeNeedsV2UpdateRef.current = res.scriptVersion !== 2;
           await patchStoreConfig({
             googleSheetTabName: res.tabName || cfg.googleSheetTabName || '',
             googleSheetLastSyncMs: Date.now(),
           });
           setSheetSyncState('synced');
           setSheetSyncMessage(
-            `Pushed ${res.written ?? items.length} items to "${res.tabName || 'Google Sheet'}" (styling untouched).`
+            res.scriptVersion === 2
+              ? `Pushed ${res.written ?? items.length} items & Tips to both tabs (styling untouched).`
+              : 'Your Apps Script is outdated. Click "Copy Updated Script" below and re-deploy so both tabs + Tips sync!'
           );
         } else if (googleToken && cfg.googleSheetId) {
           const result = await syncValuesOnlyToSheet({
@@ -486,6 +506,7 @@ export default function App() {
             spreadsheetId: cfg.googleSheetId,
             tabName: cfg.googleSheetTabName,
             products: items,
+            tipKHR: cfg.tipKHR ?? 0,
           });
           lastPushedHashRef.current = hash;
           await patchStoreConfig({
@@ -495,7 +516,7 @@ export default function App() {
           });
           setSheetSyncState('synced');
           setSheetSyncMessage(
-            `Pushed ${items.length} items to "${result.tabName}" (styling untouched).`
+            `Pushed ${items.length} items & Tips to "${result.tabName}" & "Per Product" (styling untouched).`
           );
         }
       } catch (err) {
@@ -511,7 +532,8 @@ export default function App() {
     async (
       pulledRows: Awaited<ReturnType<typeof pullCatalogFromSheet>>['rows'],
       quietIfNoChange: boolean,
-      sourceLabel: string
+      sourceLabel: string,
+      forceFollowUpPush = false
     ) => {
       const cfg = configRef.current;
       const items = productsRef.current;
@@ -525,12 +547,16 @@ export default function App() {
         changedProducts.forEach((p) => nextById.set(p.id, p));
         const mergedProducts = Array.from(nextById.values());
 
-        // Prevent immediate echo push back to Google Sheets
-        lastPushedHashRef.current = computeCatalogSyncHash(
-          mergedProducts,
-          cfg.exchangeRate,
-          cfg.extraExpensesKHR
-        );
+        if (forceFollowUpPush) {
+          lastPushedHashRef.current = '';
+        } else {
+          lastPushedHashRef.current = computeCatalogSyncHash(
+            mergedProducts,
+            cfg.exchangeRate,
+            cfg.extraExpensesKHR,
+            cfg.tipKHR ?? 0
+          );
+        }
 
         await bulkUpsertProducts(changedProducts);
         await patchStoreConfig({ googleSheetLastSyncMs: Date.now() });
@@ -541,11 +567,14 @@ export default function App() {
           } from ${sourceLabel}.`
         );
       } else {
-        if (!lastPushedHashRef.current) {
+        if (forceFollowUpPush) {
+          lastPushedHashRef.current = '';
+        } else if (!lastPushedHashRef.current) {
           lastPushedHashRef.current = computeCatalogSyncHash(
             items,
             cfg.exchangeRate,
-            cfg.extraExpensesKHR
+            cfg.extraExpensesKHR,
+            cfg.tipKHR ?? 0
           );
         }
         if (!quietIfNoChange) {
@@ -572,13 +601,27 @@ export default function App() {
       try {
         if (canBridge && cfg.googleAppsScriptUrl) {
           const pulled = await pullFromBridge(cfg.googleAppsScriptUrl);
-          let rowsToApply = pulled.rows;
+          const isV2 = pulled.scriptVersion === 2;
+          bridgeNeedsV2UpdateRef.current = !isV2;
 
-          // If the deployed Apps Script is an older copy without Category support,
-          // quietly supplement Category values from the public sheet CSV if readable.
-          if (
-            rowsToApply.length > 0 &&
-            rowsToApply.every((r) => r.category === null) &&
+          let allRows = pulled.rows;
+          let perProductRows = pulled.perProductRows;
+          let needPushSync = isV2 && Boolean(pulled.perProductEmpty);
+
+          if (!isV2 && cfg.googleSheetId) {
+            // Legacy v1 Apps Script targets sheets()[0] ("Per Product"): pull safely via public CSV
+            try {
+              const pub = await pullCatalogFromPublicSheet(cfg.googleSheetId);
+              if (pub.rows.length > 0) {
+                allRows = pub.rows;
+                perProductRows = pub.perProductRows;
+              }
+            } catch {
+              // Sheet is not public — keep empty without wiping products
+            }
+          } else if (
+            allRows.length > 0 &&
+            allRows.every((r) => r.category === null) &&
             cfg.googleSheetId
           ) {
             try {
@@ -590,7 +633,7 @@ export default function App() {
                 }
               });
               if (catByName.size > 0) {
-                rowsToApply = rowsToApply.map((r, i) => ({
+                allRows = allRows.map((r, i) => ({
                   ...r,
                   category:
                     catByName.get(r.name.trim().toLowerCase()) ??
@@ -603,18 +646,43 @@ export default function App() {
             }
           }
 
-          await applyPulledRows(
-            rowsToApply,
-            quietIfNoChange,
-            pulled.tabName || 'Google Sheet'
-          );
+          if (allRows.length > 0) {
+            const { mergedRows, tabsDiffer } = mergeTwoTabRows(
+              productsRef.current,
+              allRows,
+              perProductRows
+            );
+            await applyPulledRows(
+              mergedRows,
+              quietIfNoChange,
+              pulled.tabName || 'Google Sheet',
+              isV2 && (needPushSync || tabsDiffer)
+            );
+          }
+
+          if (!isV2 && !quietIfNoChange) {
+            setSheetSyncState('error');
+            setSheetSyncMessage(
+              'Click "Copy Updated Script" below and deploy a new Apps Script version to sync both Per Product & All tabs + Tips.'
+            );
+          }
         } else if (googleToken && cfg.googleSheetId) {
           const pulled = await pullCatalogFromSheet({
             accessToken: googleToken,
             spreadsheetId: cfg.googleSheetId,
             tabName: cfg.googleSheetTabName,
           });
-          await applyPulledRows(pulled.rows, quietIfNoChange, pulled.tabName);
+          const { mergedRows, tabsDiffer } = mergeTwoTabRows(
+            productsRef.current,
+            pulled.rows,
+            pulled.perProductRows
+          );
+          await applyPulledRows(
+            mergedRows,
+            quietIfNoChange,
+            pulled.tabName,
+            Boolean(pulled.perProductEmpty) || tabsDiffer
+          );
         }
       } catch (err) {
         if (!quietIfNoChange) {
@@ -622,13 +690,6 @@ export default function App() {
         }
       } finally {
         initialSheetPullDoneRef.current = true;
-        if (!lastPushedHashRef.current) {
-          lastPushedHashRef.current = computeCatalogSyncHash(
-            productsRef.current,
-            configRef.current.exchangeRate,
-            configRef.current.extraExpensesKHR
-          );
-        }
         syncBusyRef.current = false;
       }
     },
@@ -643,7 +704,12 @@ export default function App() {
     setSheetSyncMessage('Reading public Google Sheet...');
     try {
       const pulled = await pullCatalogFromPublicSheet(cfg.googleSheetId);
-      await applyPulledRows(pulled.rows, false, 'public Google Sheet');
+      const { mergedRows } = mergeTwoTabRows(
+        productsRef.current,
+        pulled.rows,
+        pulled.perProductRows
+      );
+      await applyPulledRows(mergedRows, false, 'public Google Sheet');
     } catch (err) {
       setSheetSyncState('error');
       setSheetSyncMessage(
@@ -706,7 +772,8 @@ export default function App() {
     const nextHash = computeCatalogSyncHash(
       products,
       config.exchangeRate,
-      config.extraExpensesKHR
+      config.extraExpensesKHR,
+      config.tipKHR ?? 0
     );
     if (nextHash === lastPushedHashRef.current) return;
 
@@ -729,6 +796,7 @@ export default function App() {
     hasLiveSheetChannel,
     config.exchangeRate,
     config.extraExpensesKHR,
+    config.tipKHR,
     products,
     isLoading,
     pushToSheetInternal,
@@ -765,15 +833,6 @@ export default function App() {
     setSelectedIds(new Set(ids));
   }, []);
 
-  const handleBulkSetProfit = useCallback(
-    (pct: number) => {
-      const ids = Array.from(selectedIds);
-      if (ids.length === 0) return;
-      runCloudWrite(() => bulkUpdateProfitPctOnline(ids, pct));
-    },
-    [selectedIds, runCloudWrite]
-  );
-
   const handleBulkAddStock = useCallback(
     (delta: number) => {
       const targets = products.filter((p) => selectedIds.has(p.id));
@@ -800,17 +859,15 @@ export default function App() {
     if (!trimmedName) return;
 
     const priceKHR = Math.max(0, Math.round(parseFloat(newPrice) || 0));
-    const parsedOrig = newOrigPrice.trim()
-      ? Math.max(0, Math.round(parseFloat(newOrigPrice) || 0))
-      : null;
+    const origKHR = Math.max(0, Math.round(parseFloat(newOrigPrice) || 0));
     const totalStock = Math.max(0, Math.round(parseFloat(newStock) || 0));
     const profitPct =
-      parsedOrig !== null && priceKHR > 0
+      priceKHR > 0
         ? Math.max(
             0,
-            Math.min(100, Math.round(((priceKHR - parsedOrig) / priceKHR) * 1000) / 10)
+            Math.min(100, Math.round(((priceKHR - origKHR) / priceKHR) * 1000) / 10)
           )
-        : Math.max(0, Math.min(100, parseFloat(newProfitPct) || DEFAULT_ITEM_PROFIT_PCT));
+        : 0;
     runCloudWrite(() =>
       upsertProduct({
         id: `item-${Date.now()}`,
@@ -819,7 +876,7 @@ export default function App() {
         category: newCat,
         priceKHR,
         priceLabel: `${priceKHR.toLocaleString()}៛`,
-        costKHR: parsedOrig,
+        costKHR: origKHR,
         fixedProfitKHR: null,
         profitPct,
         imageUrl: '',
@@ -842,9 +899,16 @@ export default function App() {
         {/* CLEAN TOP BAR */}
         <header className="sticky top-0 z-30 border-b border-[#263B63] bg-[#0B1324]/95 backdrop-blur-sm">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
-            <span className="text-base font-bold tracking-tight text-[#F1F5F9] whitespace-nowrap shrink-0">
-              GVA Charity POS
-            </span>
+            <div className="flex shrink-0 items-center gap-2.5">
+              <img
+                src="/assets/aistudio/image_261c0eae.png"
+                alt="GVA logo"
+                className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-[#FBBF24]/40"
+              />
+              <span className="whitespace-nowrap text-base font-bold tracking-tight text-[#F1F5F9]">
+                GVA Charity POS
+              </span>
+            </div>
 
             <div className="flex items-center gap-1.5">
               {/* Search Toggle Button */}
@@ -1078,44 +1142,10 @@ export default function App() {
               </span>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {[30, 40, 45, 50].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => handleBulkSetProfit(pct)}
-                    className="rounded-lg bg-[#34D399]/18 px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-[#34D399] hover:bg-[#34D399] hover:text-[#0B1324]"
-                  >
-                    {pct}%
-                  </button>
-                ))}
-
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={bulkProfitDraft}
-                    onChange={(e) => setBulkProfitDraft(e.target.value)}
-                    aria-label="Custom bulk profit percent"
-                    className="font-mono-tabular w-12 rounded-lg border border-[#263B63] bg-[#0B1324] px-1.5 py-1 text-center text-xs text-[#F1F5F9]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleBulkSetProfit(
-                        Math.max(0, Math.min(100, parseFloat(bulkProfitDraft) || 40))
-                      )
-                    }
-                    className="rounded-lg bg-[#38BDF8] px-2.5 py-1.5 text-xs font-semibold text-[#0B1324]"
-                  >
-                    Set %
-                  </button>
-                </div>
-
                 <button
                   type="button"
                   onClick={() => handleBulkAddStock(10)}
-                  className="rounded-lg bg-[#1B2C4D] px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-[#F1F5F9] hover:bg-[#263B63]"
+                  className="rounded-lg bg-[#1B2C4D] px-3 py-1.5 font-mono-tabular text-xs font-semibold text-[#F1F5F9] hover:bg-[#263B63]"
                 >
                   +10 Stock
                 </button>
@@ -1260,12 +1290,10 @@ export default function App() {
                       {newName.trim() || 'Card Preview'}
                     </p>
                     <p className="font-mono-tabular mt-0.5 text-[#34D399]">
-                      Profit:{' '}
+                      Auto Profit:{' '}
                       {formatKHR(
-                        Math.round(
-                          (parseFloat(newPrice) || 0) *
-                            ((parseFloat(newProfitPct) || 0) / 100)
-                        )
+                        Math.round(parseFloat(newPrice) || 0) -
+                          Math.round(parseFloat(newOrigPrice) || 0)
                       )}
                       /unit
                     </p>
@@ -1296,13 +1324,13 @@ export default function App() {
                       step={100}
                       value={newOrigPrice}
                       onChange={(e) => setNewOrigPrice(e.target.value)}
-                      placeholder="Optional"
+                      placeholder="0"
                       className="font-mono-tabular mt-1 w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-3 py-2 text-sm text-[#FBBF24] placeholder:text-[#64748B]"
                     />
                   </label>
                   <label className="block">
                     <span className="text-xs text-[#94A3B8]">
-                      Sell Price (៛){' '}
+                      Selling Price (៛){' '}
                       <span className="font-mono-tabular text-[#38BDF8]">
                         {formatUSD((parseFloat(newPrice) || 0) / config.exchangeRate)}
                       </span>
@@ -1333,7 +1361,7 @@ export default function App() {
                   </select>
                 </label>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <label className="block">
                     <span className="text-xs text-[#94A3B8]">Stock</span>
                     <input
@@ -1342,17 +1370,6 @@ export default function App() {
                       value={newStock}
                       onChange={(e) => setNewStock(e.target.value)}
                       className="font-mono-tabular mt-1 w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-3 py-2 text-sm text-[#F1F5F9]"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-xs text-[#94A3B8]">Profit %</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={newProfitPct}
-                      onChange={(e) => setNewProfitPct(e.target.value)}
-                      className="font-mono-tabular mt-1 w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-3 py-2 text-sm text-[#34D399]"
                     />
                   </label>
                   <label className="block">

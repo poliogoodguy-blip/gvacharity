@@ -446,17 +446,19 @@ const SalesCard: React.FC<SalesCardProps> = ({
   onGenerateArt,
   onDeleteProduct,
 }) => {
+  const econ = getUnitEconomics(item);
   const [nameDraft, setNameDraft] = useState(item.name);
+  const [origDraft, setOrigDraft] = useState(String(Math.round(econ.unitCostKHR)));
   const [priceDraft, setPriceDraft] = useState(String(item.priceKHR));
-  const [profitDraft, setProfitDraft] = useState(String(item.profitPct ?? 40));
   const [pendingSold, setPendingSold] = useState(0);
   const pendingSoldRef = useRef(0);
 
   useEffect(() => {
+    const latestEcon = getUnitEconomics(item);
     setNameDraft(item.name);
+    setOrigDraft(String(Math.round(latestEcon.unitCostKHR)));
     setPriceDraft(String(item.priceKHR));
-    setProfitDraft(String(item.profitPct ?? 40));
-  }, [item.name, item.priceKHR, item.profitPct]);
+  }, [item.name, item.priceKHR, item.costKHR, item.fixedProfitKHR, item.profitPct]);
 
   const applySoldStep = (delta: number) => {
     const nextSold = Math.max(0, item.soldQty + pendingSoldRef.current + delta);
@@ -630,7 +632,39 @@ const SalesCard: React.FC<SalesCardProps> = ({
           />
           <div className="grid grid-cols-2 gap-1.5">
             <label className="block">
-              <span className="text-[10px] text-[#94A3B8]">Price ៛</span>
+              <span className="text-[10px] text-[#94A3B8]">Orig ៛</span>
+              <input
+                type="number"
+                min={0}
+                step={100}
+                value={origDraft}
+                onChange={(e) => setOrigDraft(e.target.value)}
+                onBlur={() => {
+                  const num = Math.max(0, Math.round(parseFloat(origDraft) || 0));
+                  setOrigDraft(String(num));
+                  const currentCost = Math.round(getUnitEconomics(item).unitCostKHR);
+                  if (num !== currentCost || item.costKHR === null) {
+                    const nextPct =
+                      item.priceKHR > 0
+                        ? Math.max(
+                            0,
+                            Math.min(100, Math.round(((item.priceKHR - num) / item.priceKHR) * 1000) / 10)
+                          )
+                        : 0;
+                    onSaveProduct({
+                      ...item,
+                      costKHR: num,
+                      fixedProfitKHR: null,
+                      profitPct: nextPct,
+                    });
+                  }
+                }}
+                aria-label="Original price in KHR"
+                className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-xs font-semibold text-[#FBBF24]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] text-[#94A3B8]">Sell ៛</span>
               <input
                 type="number"
                 min={0}
@@ -641,39 +675,32 @@ const SalesCard: React.FC<SalesCardProps> = ({
                   const num = Math.max(0, Math.round(parseFloat(priceDraft) || 0));
                   if (num !== item.priceKHR) {
                     const keepPlus = item.priceLabel.includes('+');
+                    const currentCost = Math.round(getUnitEconomics(item).unitCostKHR);
+                    const nextPct =
+                      num > 0
+                        ? Math.max(
+                            0,
+                            Math.min(100, Math.round(((num - currentCost) / num) * 1000) / 10)
+                          )
+                        : 0;
                     onSaveProduct({
                       ...item,
                       priceKHR: num,
                       priceLabel: keepPlus ? `${formatKHR(num)}+` : formatKHR(num),
+                      costKHR: item.costKHR ?? currentCost,
+                      fixedProfitKHR: null,
+                      profitPct: nextPct,
                     });
                   }
                 }}
+                aria-label="Selling price in KHR"
                 className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-xs font-semibold text-[#38BDF8]"
               />
             </label>
-            <label className="block">
-              <span className="text-[10px] text-[#94A3B8]">Profit %</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={profitDraft}
-                onChange={(e) => setProfitDraft(e.target.value)}
-                onBlur={() => {
-                  const num = Math.max(0, Math.min(100, parseFloat(profitDraft) || 0));
-                  if (num !== (item.profitPct ?? 40)) {
-                    onSaveProduct({
-                      ...item,
-                      profitPct: num,
-                      costKHR: null,
-                      fixedProfitKHR: null,
-                    });
-                  }
-                }}
-                className="font-mono-tabular w-full rounded-lg border border-[#263B63] bg-[#0B1324] px-2 py-1 text-xs font-semibold text-[#34D399]"
-              />
-            </label>
           </div>
+          <p className="font-mono-tabular text-[10px] text-[#34D399]">
+            Auto Profit: +{formatKHR(econ.unitProfitKHR)}
+          </p>
           <select
             value={item.category}
             onChange={(e) =>

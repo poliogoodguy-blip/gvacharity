@@ -7,10 +7,11 @@ export default async function handler(req: Request, res: Response) {
   }
 
   try {
-    const { scriptUrl, action, products } = (req.body ?? {}) as {
+    const { scriptUrl, action, products, tipKHR } = (req.body ?? {}) as {
       scriptUrl?: string;
       action?: string;
       products?: unknown[];
+      tipKHR?: number;
     };
     const cleanUrl = typeof scriptUrl === 'string' ? scriptUrl.trim() : '';
     if (
@@ -46,7 +47,10 @@ export default async function handler(req: Request, res: Response) {
       const upstream = await fetch(cleanUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ products: Array.isArray(products) ? products : [] }),
+        body: JSON.stringify({
+          products: Array.isArray(products) ? products : [],
+          tipKHR: typeof tipKHR === 'number' && Number.isFinite(tipKHR) ? tipKHR : 0,
+        }),
         redirect: 'follow',
       });
       const text = await upstream.text();

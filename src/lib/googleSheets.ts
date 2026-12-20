@@ -2,7 +2,8 @@ import { getUnitEconomics, normalizePosCategory } from '../data/initialCatalog';
 import { PosCategory, PosProduct } from '../types/pos';
 
 export const DEFAULT_SHEET_TITLE = 'GVA Charity Stall';
-export const DEFAULT_TAB_NAME = 'GVA Charity Stall';
+export const DEFAULT_TAB_NAME = 'All';
+export const PER_PRODUCT_TAB_NAME = 'Per Product';
 
 const SHEETS_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -18,19 +19,23 @@ export interface SheetRowProduct {
   category: PosCategory | null;
   originalPriceKHR: number | null;
   priceKHR: number;
-  totalStock: number;
+  totalStock: number | null;
   soldQty: number;
   rowIndex: number;
 }
 
 export interface PulledSheetState {
   rows: SheetRowProduct[];
+  perProductRows?: SheetRowProduct[];
+  perProductEmpty?: boolean;
+  accumulatedRevenueKHR?: number | null;
+  scriptVersion?: number;
 }
 
 export function parseSpreadsheetId(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
-  const match = trimmed.match(/\/spreadsheets\/d\/?([a-zA-Z0-9-_]{15,})/);
+  const match = trimmed.match(/\/spreadsheets\/?d\/?([a-zA-Z0-9-_]{15,})/);
   if (match && match[1]) return match[1];
   return trimmed.replace(/[^a-zA-Z0-9-_]/g, '');
 }
@@ -38,7 +43,8 @@ export function parseSpreadsheetId(input: string): string {
 export function computeCatalogSyncHash(
   products: PosProduct[],
   exchangeRate: number,
-  extraExpensesKHR: number
+  extraExpensesKHR: number,
+  tipKHR = 0
 ): string {
   const ordered = [...products].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
@@ -58,6 +64,7 @@ export function computeCatalogSyncHash(
   return JSON.stringify({
     r: Math.round(exchangeRate),
     e: Math.round(extraExpensesKHR),
+    t: Math.round(tipKHR),
     p: compact,
   });
 }
@@ -166,19 +173,30 @@ interface SpreadsheetMeta {
   }>;
 }
 
+export interface SheetTabMeta {
+  sheetId: number;
+  tabName: string;
+  merges: NonNullable<NonNullable<SpreadsheetMeta['sheets']>[number]['merges']>;
+}
+
+function normTabTitle(title?: string): string {
+  return String(title ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
 /**
- * Resolves the target tab WITHOUT modifying any styling or creating extra tabs.
- * Prefers preferredTabName if provided & found, otherwise picks the FIRST existing tab.
+ * Resolves BOTH the "All" tab and the "Per Product" tab without modifying any styling.
  */
-export async function resolveExistingTab(
+export async function resolveExistingTabs(
   spreadsheetId: string,
   accessToken: string,
   preferredTabName?: string
 ): Promise<{
-  sheetId: number;
-  tabName: string;
   spreadsheetUrl: string;
-  merges: NonNullable<NonNullable<SpreadsheetMeta['sheets']>[number]['merges']>;
+  allTab: SheetTabMeta;
+  perProductTab: SheetTabMeta | null;
 }> {
   const meta = await sheetsFetch<SpreadsheetMeta>(
     `${SHEETS_BASE}/${encodeURIComponent(
@@ -192,21 +210,63 @@ export async function resolveExistingTab(
     throw new Error('This spreadsheet has no tabs.');
   }
 
-  let picked = sheets[0];
-  if (preferredTabName && preferredTabName.trim()) {
-    const match = sheets.find(
-      (s) => s.properties?.title?.toLowerCase() === preferredTabName.trim().toLowerCase()
-    );
-    if (match) picked = match;
+  const perProductSheet =
+    sheets.find((s) => normTabTitle(s.properties?.title) === 'perproduct') ?? null;
+
+  let allSheet =
+    sheets.find((s) => normTabTitle(s.properties?.title) === 'all') ?? undefined;
+
+  if (!allSheet && preferredTabName && preferredTabName.trim()) {
+    const prefNorm = normTabTitle(preferredTabName);
+    if (prefNorm !== 'perproduct') {
+      allSheet = sheets.find((s) => normTabTitle(s.properties?.title) === prefNorm);
+    }
   }
 
+  if (!allSheet) {
+    allSheet =
+      sheets.find((s) => normTabTitle(s.properties?.title) !== 'perproduct') ??
+      sheets[0];
+  }
+
+  const toMeta = (s: NonNullable<SpreadsheetMeta['sheets']>[number]): SheetTabMeta => ({
+    sheetId: s.properties?.sheetId ?? 0,
+    tabName: s.properties?.title || 'Sheet1',
+    merges: s.merges ?? [],
+  });
+
   return {
-    sheetId: picked.properties?.sheetId ?? 0,
-    tabName: picked.properties?.title || 'Sheet1',
     spreadsheetUrl:
       meta.spreadsheetUrl ||
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-    merges: picked.merges ?? [],
+    allTab: toMeta(allSheet),
+    perProductTab: perProductSheet ? toMeta(perProductSheet) : null,
+  };
+}
+
+/**
+ * Resolves primary tab WITHOUT modifying any styling or creating extra tabs.
+ */
+export async function resolveExistingTab(
+  spreadsheetId: string,
+  accessToken: string,
+  preferredTabName?: string
+): Promise<{
+  sheetId: number;
+  tabName: string;
+  spreadsheetUrl: string;
+  merges: NonNullable<NonNullable<SpreadsheetMeta['sheets']>[number]['merges']>;
+}> {
+  const { spreadsheetUrl, allTab } = await resolveExistingTabs(
+    spreadsheetId,
+    accessToken,
+    preferredTabName
+  );
+  return {
+    sheetId: allTab.sheetId,
+    tabName: allTab.tabName,
+    spreadsheetUrl,
+    merges: allTab.merges,
   };
 }
 
@@ -216,70 +276,123 @@ interface DetectedLayout {
   catCol: number | null;
   origCol: number;
   priceCol: number;
-  stockCol: number;
+  stockCol: number | null;
   soldCol: number;
-  leftCol: number;
-  profitCol: number;
-  totalSalesRowIdx: number | null; // 0-indexed
-  totalProfitRowIdx: number | null; // 0-indexed
-  totalSalesLabelCol: number;
-  totalProfitLabelCol: number;
+  leftCol: number | null;
+  profitCol: number | null;
+  revCol: number | null;
+  totalOrdersRowIdx: number | null; // 0-indexed
+  accumProfitRowIdx: number | null; // 0-indexed
+  accumRevRowIdx: number | null; // 0-indexed
+  tipsRowIdx: number | null; // 0-indexed
+  totalOrdersLabelCol: number;
+  accumProfitLabelCol: number;
+  accumRevLabelCol: number;
+  tipsLabelCol: number;
 }
 
 function detectTableLayout(values: unknown[][]): DetectedLayout {
   let headerRowIdx = 0;
-  let nameCol = 0;
-  let catCol: number | null = null;
-  let origCol = 1;
-  let priceCol = 2;
-  let stockCol = 3;
-  let soldCol = 4;
-  let leftCol = 5;
-  let profitCol = 6;
+  let nameCol = 1;
+  let catCol: number | null = 0;
+  let origCol = 2;
+  let priceCol = 3;
+  let stockCol: number | null = 4;
+  let soldCol = 5;
+  let leftCol: number | null = 6;
+  let profitCol: number | null = 7;
+  let revCol: number | null = null;
 
-  // Locate header row by scanning first 10 rows
   for (let r = 0; r < Math.min(10, values.length); r++) {
     const row = (values[r] ?? []).map((c) => String(c ?? '').trim().toLowerCase());
-    const foundName = row.findIndex((c) => c.includes('product') || c === 'item' || c === 'name');
-    const foundStock = row.findIndex((c) => c.includes('total stock') || c === 'stock');
-    if (foundName >= 0 && (foundStock >= 0 || row.some((c) => c.includes('price')))) {
+    const foundName = row.findIndex(
+      (c) => c.includes('product') || c === 'item' || c === 'name'
+    );
+    const hasPriceOrStock = row.some(
+      (c) => c.includes('price') || c.includes('stock') || c.includes('order')
+    );
+    if (foundName >= 0 && hasPriceOrStock) {
       headerRowIdx = r;
       nameCol = foundName;
-      const cat = row.findIndex((c) => c === 'category' || c.includes('category') || c === 'cat');
-      const o = row.findIndex((c) => c.includes('original') || c.includes('cost') || c === 'orig');
-      const p = row.findIndex(
-        (c, i) => i !== o && (c === 'price' || c.includes('sell') || (c.includes('price') && !c.includes('original')))
+      const cat = row.findIndex(
+        (c) => c === 'category' || c.includes('category') || c === 'cat'
       );
-      const s = row.findIndex((c) => c.includes('total stock') || c === 'stock' || c === 'total');
-      const sl = row.findIndex((c) => c.includes('sale') || c.includes('sold'));
-      const cur = row.findIndex((c) => c.includes('current') || c.includes('left') || c.includes('remain'));
+      const o = row.findIndex(
+        (c) => c.includes('original') || c.includes('cost') || c === 'orig'
+      );
+      const p = row.findIndex(
+        (c, i) =>
+          i !== o &&
+          (c === 'price' ||
+            c.includes('selling') ||
+            c.includes('sell') ||
+            (c.includes('price') && !c.includes('original')))
+      );
+      const s = row.findIndex(
+        (c) => c.includes('total stock') || c === 'stock'
+      );
+      const sl = row.findIndex(
+        (c) =>
+          c.includes('total order') ||
+          c.includes('order') ||
+          c.includes('sale') ||
+          c.includes('sold')
+      );
+      const cur = row.findIndex(
+        (c) => c.includes('current') || c.includes('left') || c.includes('remain')
+      );
       const pr = row.findIndex((c) => c.includes('profit'));
-      if (cat >= 0) catCol = cat;
-      if (o >= 0) origCol = o;
-      if (p >= 0) priceCol = p;
-      if (s >= 0) stockCol = s;
-      if (sl >= 0) soldCol = sl;
-      if (cur >= 0) leftCol = cur;
-      if (pr >= 0) profitCol = pr;
+      const rv = row.findIndex((c) => c.includes('revenue'));
+
+      catCol = cat >= 0 ? cat : null;
+      origCol = o >= 0 ? o : nameCol + 1;
+      priceCol = p >= 0 ? p : origCol + 1;
+      stockCol = s >= 0 ? s : null;
+      soldCol = sl >= 0 ? sl : stockCol !== null ? stockCol + 1 : priceCol + 1;
+      leftCol = cur >= 0 ? cur : null;
+      profitCol = pr >= 0 ? pr : null;
+      revCol = rv >= 0 ? rv : null;
       break;
     }
   }
 
-  let totalSalesRowIdx: number | null = null;
-  let totalProfitRowIdx: number | null = null;
-  let totalSalesLabelCol = soldCol;
-  let totalProfitLabelCol = soldCol;
+  let totalOrdersRowIdx: number | null = null;
+  let accumProfitRowIdx: number | null = null;
+  let accumRevRowIdx: number | null = null;
+  let tipsRowIdx: number | null = null;
+  let totalOrdersLabelCol = soldCol;
+  let accumProfitLabelCol = soldCol;
+  let accumRevLabelCol = soldCol;
+  let tipsLabelCol = soldCol;
 
   for (let r = headerRowIdx + 1; r < values.length; r++) {
     const row = values[r] ?? [];
     for (let c = 0; c < row.length; c++) {
       const txt = String(row[c] ?? '').trim().toLowerCase();
-      if (txt === 'total sales' || txt === 'total sale' || txt.startsWith('total sale')) {
-        totalSalesRowIdx = r;
-        totalSalesLabelCol = c;
-      } else if (txt === 'total profit' || txt === 'total profits' || txt.startsWith('total profit')) {
-        totalProfitRowIdx = r;
-        totalProfitLabelCol = c;
+      if (!txt) continue;
+      if (
+        txt.startsWith('total order') ||
+        txt === 'total orders' ||
+        txt === 'total order(s)' ||
+        txt.startsWith('total sale')
+      ) {
+        totalOrdersRowIdx = r;
+        totalOrdersLabelCol = c;
+      } else if (
+        txt.startsWith('accumulated profit') ||
+        txt.startsWith('total profit')
+      ) {
+        accumProfitRowIdx = r;
+        accumProfitLabelCol = c;
+      } else if (
+        txt.startsWith('accumulated revenue') ||
+        txt.startsWith('total revenue')
+      ) {
+        accumRevRowIdx = r;
+        accumRevLabelCol = c;
+      } else if (txt === 'tip' || txt === 'tips' || txt.startsWith('tip')) {
+        tipsRowIdx = r;
+        tipsLabelCol = c;
       }
     }
   }
@@ -294,75 +407,191 @@ function detectTableLayout(values: unknown[][]): DetectedLayout {
     soldCol,
     leftCol,
     profitCol,
-    totalSalesRowIdx,
-    totalProfitRowIdx,
-    totalSalesLabelCol,
-    totalProfitLabelCol,
+    revCol,
+    totalOrdersRowIdx,
+    accumProfitRowIdx,
+    accumRevRowIdx,
+    tipsRowIdx,
+    totalOrdersLabelCol,
+    accumProfitLabelCol,
+    accumRevLabelCol,
+    tipsLabelCol,
   };
 }
 
+function isSummaryRowText(rowJoinedLower: string, nameLower: string): boolean {
+  return (
+    rowJoinedLower.includes('total order') ||
+    rowJoinedLower.includes('total sales') ||
+    rowJoinedLower.includes('total sale') ||
+    rowJoinedLower.includes('total profit') ||
+    rowJoinedLower.includes('accumulated profit') ||
+    rowJoinedLower.includes('accumulated revenue') ||
+    rowJoinedLower.includes('total revenue') ||
+    nameLower === 'totals' ||
+    nameLower === 'tip' ||
+    nameLower === 'tips' ||
+    /\btips?\b/.test(rowJoinedLower.trim())
+  );
+}
+
 /**
- * VALUES-ONLY push to the user's existing spreadsheet!
+ * VALUES-ONLY push to BOTH "Per Product" (if present) and "All" in the user's spreadsheet!
  * Strictly preserves ALL fonts, colors, sizes, borders, column widths, row heights & layout.
- * Never uploads any image. Preserves existing formulas in Current Stock / Profit / Totals.
+ * Never uploads any image. Imports Tips from website into "Tips" row on All tab.
  */
 export async function syncValuesOnlyToSheet(params: {
   accessToken: string;
   spreadsheetId: string;
   tabName?: string;
   products: PosProduct[];
+  tipKHR?: number;
 }): Promise<{ tabName: string; spreadsheetUrl: string }> {
-  const { accessToken, spreadsheetId, products } = params;
-  const tabInfo = await resolveExistingTab(spreadsheetId, accessToken, params.tabName);
-  const quoted = quoteSheetName(tabInfo.tabName);
+  const { accessToken, spreadsheetId, products, tipKHR = 0 } = params;
+  const { spreadsheetUrl, allTab, perProductTab } = await resolveExistingTabs(
+    spreadsheetId,
+    accessToken,
+    params.tabName
+  );
 
-  // Read existing cells WITH formulas so we NEVER clobber the user's custom formulas
+  const ordered = [...products].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+  );
+
+  const dataBatch: Array<{ range: string; values: (string | number)[][] }> = [];
+
+  let ppRevColLetter = 'F';
+  let ppFirstDataRowNum = 2;
+  let ppMaxRowNum = Math.max(ordered.length + 1, 50);
+
+  // 1) Sync "Per Product" tab if present
+  if (perProductTab) {
+    const ppQuoted = quoteSheetName(perProductTab.tabName);
+    const ppRes = await sheetsFetch<{ values?: unknown[][] }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(
+        `${ppQuoted}!A1:K100`
+      )}?valueRenderOption=FORMULA`,
+      accessToken
+    );
+    const ppVals = ppRes.values ?? [];
+    const ppLayout = detectTableLayout(ppVals);
+    const ppFirstIdx = ppLayout.headerRowIdx + 1;
+    ppFirstDataRowNum = ppFirstIdx + 1;
+
+    const ppSummaryIdx = Math.min(
+      ppLayout.totalOrdersRowIdx ?? 999,
+      ppLayout.accumProfitRowIdx ?? 999,
+      ppLayout.accumRevRowIdx ?? 999,
+      ppLayout.tipsRowIdx ?? 999
+    );
+    const ppAvailableSlots =
+      ppSummaryIdx < 999
+        ? Math.max(0, ppSummaryIdx - ppFirstIdx)
+        : Math.max(ordered.length, 30);
+    const ppItems = ordered.slice(0, ppAvailableSlots);
+    ppMaxRowNum = Math.max(ppFirstIdx + ppItems.length, 50);
+
+    const nCol = colLetter(ppLayout.nameCol);
+    const cCol = ppLayout.catCol !== null ? colLetter(ppLayout.catCol) : null;
+    const oCol = colLetter(ppLayout.origCol);
+    const pCol = colLetter(ppLayout.priceCol);
+    const slCol = colLetter(ppLayout.soldCol);
+    const rvIdx = ppLayout.revCol ?? ppLayout.soldCol + 1;
+    const rvCol = colLetter(rvIdx);
+    ppRevColLetter = rvCol;
+
+    const existingNonEmptyRows = Math.max(ppVals.length - ppFirstIdx, 0);
+    const ppClearBoundary = Math.min(
+      ppAvailableSlots,
+      Math.max(ppItems.length, existingNonEmptyRows, 22)
+    );
+
+    for (let i = 0; i < ppClearBoundary; i++) {
+      const rIdx = ppFirstIdx + i;
+      const rNum = rIdx + 1;
+      const existingRow = ppVals[rIdx] ?? [];
+      const p = ppItems[i];
+
+      if (p) {
+        const econ = getUnitEconomics(p);
+        if (cCol) {
+          dataBatch.push({ range: `${ppQuoted}!${cCol}${rNum}`, values: [[p.category]] });
+        }
+        dataBatch.push(
+          { range: `${ppQuoted}!${nCol}${rNum}`, values: [[p.name.trim()]] },
+          { range: `${ppQuoted}!${oCol}${rNum}`, values: [[Math.round(econ.unitCostKHR)]] },
+          { range: `${ppQuoted}!${pCol}${rNum}`, values: [[Math.round(p.priceKHR)]] },
+          { range: `${ppQuoted}!${slCol}${rNum}`, values: [[Math.round(p.soldQty)]] }
+        );
+
+        const existingRev = String(existingRow[rvIdx] ?? '').trim();
+        if (!existingRev.startsWith('=')) {
+          dataBatch.push({
+            range: `${ppQuoted}!${rvCol}${rNum}`,
+            values: [[`=IF(${nCol}${rNum}="","",${pCol}${rNum}*${slCol}${rNum})`]],
+          });
+        }
+      } else {
+        const existingName = String(existingRow[ppLayout.nameCol] ?? '').trim();
+        if (existingName && !/^\d+$/.test(existingName)) {
+          if (cCol) {
+            dataBatch.push({ range: `${ppQuoted}!${cCol}${rNum}`, values: [['']] });
+          }
+          dataBatch.push(
+            { range: `${ppQuoted}!${nCol}${rNum}`, values: [['']] },
+            { range: `${ppQuoted}!${oCol}${rNum}`, values: [['']] },
+            { range: `${ppQuoted}!${pCol}${rNum}`, values: [['']] },
+            { range: `${ppQuoted}!${slCol}${rNum}`, values: [['']] }
+          );
+        }
+      }
+    }
+  }
+
+  // 2) Sync "All" tab
+  const allQuoted = quoteSheetName(allTab.tabName);
   const existingRes = await sheetsFetch<{ values?: unknown[][] }>(
     `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(
-      `${quoted}!A1:K100`
+      `${allQuoted}!A1:K100`
     )}?valueRenderOption=FORMULA`,
     accessToken
   );
 
   const values = existingRes.values ?? [];
   const layout = detectTableLayout(values);
-  const firstDataRowIdx = layout.headerRowIdx + 1; // 0-indexed (e.g. row 2 -> idx 1)
-  const firstDataRowNum = firstDataRowIdx + 1; // 1-indexed (e.g. 2)
+  const firstDataRowIdx = layout.headerRowIdx + 1;
+  const firstDataRowNum = firstDataRowIdx + 1;
 
-  // Determine where data rows end (never overwrite Total Sales / Total Profit rows!)
   const firstSummaryRowIdx = Math.min(
-    layout.totalSalesRowIdx ?? 999,
-    layout.totalProfitRowIdx ?? 999
+    layout.totalOrdersRowIdx ?? 999,
+    layout.accumProfitRowIdx ?? 999,
+    layout.accumRevRowIdx ?? 999,
+    layout.tipsRowIdx ?? 999
   );
   const maxExistingDataRowIdx =
     firstSummaryRowIdx < 999
       ? Math.max(firstDataRowIdx, firstSummaryRowIdx - 1)
-      : Math.max(firstDataRowIdx + products.length - 1, firstDataRowIdx + 15);
+      : Math.max(firstDataRowIdx + products.length - 1, firstDataRowIdx + 20);
 
-  const ordered = [...products].sort(
-    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
-  );
-
-  // Respect table capacity if user has a fixed Total Sales row below
   const availableSlots =
     firstSummaryRowIdx < 999
       ? Math.max(0, firstSummaryRowIdx - firstDataRowIdx)
-      : Math.max(ordered.length, 16);
+      : Math.max(ordered.length, 22);
   const itemsToWrite = ordered.slice(0, availableSlots);
   const lastRowNum = firstDataRowIdx + Math.max(itemsToWrite.length, availableSlots);
-
-  const dataBatch: Array<{ range: string; values: (string | number)[][] }> = [];
 
   const nCol = colLetter(layout.nameCol);
   const cCol = layout.catCol !== null ? colLetter(layout.catCol) : null;
   const oCol = colLetter(layout.origCol);
   const pCol = colLetter(layout.priceCol);
-  const stCol = colLetter(layout.stockCol);
+  const stIdx = layout.stockCol ?? layout.priceCol + 1;
+  const stCol = colLetter(stIdx);
   const slCol = colLetter(layout.soldCol);
-  const lCol = colLetter(layout.leftCol);
-  const prCol = colLetter(layout.profitCol);
+  const lIdx = layout.leftCol ?? layout.soldCol + 1;
+  const lCol = colLetter(lIdx);
+  const prIdx = layout.profitCol ?? lIdx + 1;
+  const prCol = colLetter(prIdx);
 
-  // Push editable columns row-by-row (preserving dropdown validation & formatting)
   const rowCountToUpdate = Math.max(itemsToWrite.length, Math.min(availableSlots, 25));
   for (let i = 0; i < rowCountToUpdate; i++) {
     const rIdx = firstDataRowIdx + i;
@@ -372,56 +601,76 @@ export async function syncValuesOnlyToSheet(params: {
 
     if (p) {
       const econ = getUnitEconomics(p);
-      // Push Product Name, (Category if present), Original Price, Price, Total Stock, Sale(s)
-      dataBatch.push({ range: `${quoted}!${nCol}${rNum}`, values: [[p.name.trim()]] });
       if (cCol) {
-        dataBatch.push({ range: `${quoted}!${cCol}${rNum}`, values: [[p.category]] });
+        dataBatch.push({ range: `${allQuoted}!${cCol}${rNum}`, values: [[p.category]] });
       }
       dataBatch.push(
-        { range: `${quoted}!${oCol}${rNum}`, values: [[Math.round(econ.unitCostKHR)]] },
-        { range: `${quoted}!${pCol}${rNum}`, values: [[Math.round(p.priceKHR)]] },
-        { range: `${quoted}!${stCol}${rNum}`, values: [[Math.round(p.totalStock)]] },
-        { range: `${quoted}!${slCol}${rNum}`, values: [[Math.round(p.soldQty)]] }
+        { range: `${allQuoted}!${nCol}${rNum}`, values: [[p.name.trim()]] },
+        { range: `${allQuoted}!${oCol}${rNum}`, values: [[Math.round(econ.unitCostKHR)]] },
+        { range: `${allQuoted}!${pCol}${rNum}`, values: [[Math.round(p.priceKHR)]] },
+        { range: `${allQuoted}!${stCol}${rNum}`, values: [[Math.round(p.totalStock)]] },
+        { range: `${allQuoted}!${slCol}${rNum}`, values: [[Math.round(p.soldQty)]] }
       );
 
-      // Write Current Stock formula ONLY if cell is empty (preserve any user formula!)
-      const existingLeft = String(existingRow[layout.leftCol] ?? '').trim();
+      const existingLeft = String(existingRow[lIdx] ?? '').trim();
       if (!existingLeft.startsWith('=')) {
         dataBatch.push({
-          range: `${quoted}!${lCol}${rNum}`,
+          range: `${allQuoted}!${lCol}${rNum}`,
           values: [[`=IF(${nCol}${rNum}="","",${stCol}${rNum}-${slCol}${rNum})`]],
         });
       }
 
-      // Write Profit formula ONLY if cell is empty (preserve any user formula!)
-      const existingProfit = String(existingRow[layout.profitCol] ?? '').trim();
+      const existingProfit = String(existingRow[prIdx] ?? '').trim();
       if (!existingProfit.startsWith('=')) {
         dataBatch.push({
-          range: `${quoted}!${prCol}${rNum}`,
-          values: [[`=IF(${nCol}${rNum}="","",${slCol}${rNum}*(${pCol}${rNum}-${oCol}${rNum}))`]],
+          range: `${allQuoted}!${prCol}${rNum}`,
+          values: [[`=IF(${nCol}${rNum}="","",(${pCol}${rNum}-${oCol}${rNum})*${slCol}${rNum})`]],
         });
       }
     } else if (rIdx <= maxExistingDataRowIdx) {
-      // Only blank out old leftover non-placeholder data rows (keep pure numbers like "15", "16" blanked softly)
       const existingName = String(existingRow[layout.nameCol] ?? '').trim();
       if (existingName && !/^\d+$/.test(existingName)) {
-        dataBatch.push({ range: `${quoted}!${nCol}${rNum}`, values: [['']] });
         if (cCol) {
-          dataBatch.push({ range: `${quoted}!${cCol}${rNum}`, values: [['']] });
+          dataBatch.push({ range: `${allQuoted}!${cCol}${rNum}`, values: [['']] });
         }
         dataBatch.push(
-          { range: `${quoted}!${oCol}${rNum}`, values: [['']] },
-          { range: `${quoted}!${pCol}${rNum}`, values: [['']] },
-          { range: `${quoted}!${stCol}${rNum}`, values: [['']] },
-          { range: `${quoted}!${slCol}${rNum}`, values: [['']] }
+          { range: `${allQuoted}!${nCol}${rNum}`, values: [['']] },
+          { range: `${allQuoted}!${oCol}${rNum}`, values: [['']] },
+          { range: `${allQuoted}!${pCol}${rNum}`, values: [['']] },
+          { range: `${allQuoted}!${stCol}${rNum}`, values: [['']] },
+          { range: `${allQuoted}!${slCol}${rNum}`, values: [['']] }
         );
       }
     }
   }
 
-  // Helper to resolve value cell next to "Total Sales" / "Total Profit" without breaking merged cells
-  const findTotalTargetCol = (rowIdx: number, labelCol: number): number => {
-    const merge = tabInfo.merges.find(
+  // Detect summary value column used by sibling summary rows AFTER their label column (e.g. Col H in All tab)
+  let sharedSummaryValCol: number | null = null;
+  const summaryRowsWithLabel: Array<[number | null, number]> = [
+    [layout.totalOrdersRowIdx, layout.totalOrdersLabelCol],
+    [layout.accumProfitRowIdx, layout.accumProfitLabelCol],
+    [layout.accumRevRowIdx, layout.accumRevLabelCol],
+    [layout.tipsRowIdx, layout.tipsLabelCol],
+  ];
+  for (const [sIdx, lColIdx] of summaryRowsWithLabel) {
+    if (sIdx === null) continue;
+    const row = values[sIdx] ?? [];
+    for (let c = lColIdx + 1; c < row.length; c++) {
+      const txt = String(row[c] ?? '').trim();
+      if (!txt) continue;
+      if (txt.startsWith('=') || /^[-៛$\d,.\s]+$/.test(txt)) {
+        sharedSummaryValCol = c;
+        break;
+      }
+    }
+    if (sharedSummaryValCol !== null) break;
+  }
+
+  const findSummaryTargetCol = (rowIdx: number, labelCol: number): number => {
+    if (sharedSummaryValCol !== null && sharedSummaryValCol > labelCol) {
+      return sharedSummaryValCol;
+    }
+    const merge = allTab.merges.find(
       (m) =>
         typeof m.startRowIndex === 'number' &&
         typeof m.endRowIndex === 'number' &&
@@ -432,42 +681,82 @@ export async function syncValuesOnlyToSheet(params: {
         labelCol + 1 >= m.startColumnIndex &&
         labelCol + 1 < m.endColumnIndex
     );
-    if (merge && typeof merge.startColumnIndex === 'number') {
+    if (merge && typeof merge.startColumnIndex === 'number' && merge.startColumnIndex > labelCol) {
       return merge.startColumnIndex;
     }
-    return layout.profitCol > labelCol ? layout.profitCol : labelCol + 1;
+    if (prIdx > labelCol) return prIdx;
+    if (stIdx > labelCol) return stIdx;
+    return labelCol + 1;
   };
 
-  if (layout.totalSalesRowIdx !== null) {
-    const rIdx = layout.totalSalesRowIdx;
+  if (layout.totalOrdersRowIdx !== null) {
+    const rIdx = layout.totalOrdersRowIdx;
     const rNum = rIdx + 1;
     const rowCells = values[rIdx] ?? [];
-    const rowAlreadyHasFormula = rowCells.some(
-      (cell, idx) => idx > layout.totalSalesLabelCol && String(cell ?? '').trim().startsWith('=')
-    );
-    if (!rowAlreadyHasFormula) {
-      const tCol = findTotalTargetCol(rIdx, layout.totalSalesLabelCol);
+    const existingFormula = String(
+      rowCells.find(
+        (cell, idx) =>
+          idx > layout.totalOrdersLabelCol && String(cell ?? '').trim().startsWith('=')
+      ) ?? ''
+    ).trim();
+    const needsFix =
+      !existingFormula || existingFormula.toUpperCase().includes('SUMPRODUCT');
+    if (needsFix) {
+      const tCol = findSummaryTargetCol(rIdx, layout.totalOrdersLabelCol);
       dataBatch.push({
-        range: `${quoted}!${colLetter(tCol)}${rNum}`,
-        values: [[`=SUMPRODUCT(${pCol}${firstDataRowNum}:${pCol}${lastRowNum},${slCol}${firstDataRowNum}:${slCol}${lastRowNum})`]],
+        range: `${allQuoted}!${colLetter(tCol)}${rNum}`,
+        values: [[`=SUM(${slCol}${firstDataRowNum}:${slCol}${lastRowNum})`]],
       });
     }
   }
 
-  if (layout.totalProfitRowIdx !== null) {
-    const rIdx = layout.totalProfitRowIdx;
+  if (layout.accumProfitRowIdx !== null) {
+    const rIdx = layout.accumProfitRowIdx;
     const rNum = rIdx + 1;
     const rowCells = values[rIdx] ?? [];
     const rowAlreadyHasFormula = rowCells.some(
-      (cell, idx) => idx > layout.totalProfitLabelCol && String(cell ?? '').trim().startsWith('=')
+      (cell, idx) =>
+        idx > layout.accumProfitLabelCol && String(cell ?? '').trim().startsWith('=')
     );
     if (!rowAlreadyHasFormula) {
-      const tCol = findTotalTargetCol(rIdx, layout.totalProfitLabelCol);
+      const tCol = findSummaryTargetCol(rIdx, layout.accumProfitLabelCol);
       dataBatch.push({
-        range: `${quoted}!${colLetter(tCol)}${rNum}`,
+        range: `${allQuoted}!${colLetter(tCol)}${rNum}`,
         values: [[`=SUM(${prCol}${firstDataRowNum}:${prCol}${lastRowNum})`]],
       });
     }
+  }
+
+  if (layout.accumRevRowIdx !== null) {
+    const rIdx = layout.accumRevRowIdx;
+    const rNum = rIdx + 1;
+    const rowCells = values[rIdx] ?? [];
+    const existingRevFormula = String(
+      rowCells.find(
+        (cell, idx) =>
+          idx > layout.accumRevLabelCol && String(cell ?? '').trim().startsWith('=')
+      ) ?? ''
+    ).trim();
+    const tCol = findSummaryTargetCol(rIdx, layout.accumRevLabelCol);
+    if (!existingRevFormula) {
+      const formula = perProductTab
+        ? `=SUM(${quoteSheetName(perProductTab.tabName)}!${ppRevColLetter}${ppFirstDataRowNum}:${ppRevColLetter}${ppMaxRowNum})`
+        : `=SUMPRODUCT(${pCol}${firstDataRowNum}:${pCol}${lastRowNum},${slCol}${firstDataRowNum}:${slCol}${lastRowNum})`;
+      dataBatch.push({
+        range: `${allQuoted}!${colLetter(tCol)}${rNum}`,
+        values: [[formula]],
+      });
+    }
+  }
+
+  if (layout.tipsRowIdx !== null) {
+    const rIdx = layout.tipsRowIdx;
+    const rNum = rIdx + 1;
+    const tCol = findSummaryTargetCol(rIdx, layout.tipsLabelCol);
+    dataBatch.push({
+      range: `${allQuoted}!${colLetter(tCol)}${rNum}`,
+      values: [[Math.max(0, Math.round(tipKHR))]],
+    });
   }
 
   if (dataBatch.length > 0) {
@@ -484,24 +773,38 @@ export async function syncValuesOnlyToSheet(params: {
     );
   }
 
-  return { tabName: tabInfo.tabName, spreadsheetUrl: tabInfo.spreadsheetUrl };
+  return { tabName: allTab.tabName, spreadsheetUrl };
 }
 
 function extractRowsFromMatrix(values: unknown[][]): PulledSheetState {
   const layout = detectTableLayout(values);
   const rows: SheetRowProduct[] = [];
+  let accumulatedRevenueKHR: number | null = null;
 
   for (let r = layout.headerRowIdx + 1; r < values.length; r++) {
     const row = values[r] ?? [];
     const nameRaw = String(row[layout.nameCol] ?? '').trim();
-    const rowJoinedLower = row.map((c) => String(c ?? '').trim().toLowerCase()).join(' ');
+    const rowJoinedLower = row
+      .map((c) => String(c ?? '').trim().toLowerCase())
+      .join(' ');
 
-    // Stop or skip summary rows
     if (
-      rowJoinedLower.includes('total sales') ||
-      rowJoinedLower.includes('total sale') ||
-      rowJoinedLower.includes('total profit') ||
-      nameRaw.toLowerCase() === 'totals'
+      layout.accumRevRowIdx === r ||
+      rowJoinedLower.includes('accumulated revenue') ||
+      rowJoinedLower.includes('total revenue')
+    ) {
+      const valIdx = row.findIndex(
+        (c, idx) => idx > layout.accumRevLabelCol && parseCleanNumber(c) !== null
+      );
+      if (valIdx >= 0) {
+        accumulatedRevenueKHR = parseCleanNumber(row[valIdx]);
+      }
+      continue;
+    }
+
+    if (
+      layout.tipsRowIdx === r ||
+      isSummaryRowText(rowJoinedLower, nameRaw.toLowerCase())
     ) {
       continue;
     }
@@ -510,13 +813,13 @@ function extractRowsFromMatrix(values: unknown[][]): PulledSheetState {
       layout.catCol !== null ? normalizePosCategory(row[layout.catCol]) : null;
     const origNum = parseCleanNumber(row[layout.origCol]);
     const priceNum = parseCleanNumber(row[layout.priceCol]);
-    const stockNum = parseCleanNumber(row[layout.stockCol]);
+    const stockNum =
+      layout.stockCol !== null ? parseCleanNumber(row[layout.stockCol]) : null;
     const soldNum = parseCleanNumber(row[layout.soldCol]);
 
     const hasAnyNumbers =
       origNum !== null || priceNum !== null || stockNum !== null || soldNum !== null;
 
-    // Skip completely empty rows or pure placeholder numbers like "1", "2", ... with no data
     if (!nameRaw || (/^\d+$/.test(nameRaw) && !hasAnyNumbers)) {
       continue;
     }
@@ -526,32 +829,58 @@ function extractRowsFromMatrix(values: unknown[][]): PulledSheetState {
       category: categoryVal,
       originalPriceKHR: origNum !== null ? Math.max(0, Math.round(origNum)) : null,
       priceKHR: Math.max(0, Math.round(priceNum ?? 0)),
-      totalStock: Math.max(0, Math.round(stockNum ?? 0)),
+      totalStock: stockNum !== null ? Math.max(0, Math.round(stockNum)) : null,
       soldQty: Math.max(0, Math.round(soldNum ?? 0)),
       rowIndex: r + 1,
     });
   }
 
-  return { rows };
+  return { rows, accumulatedRevenueKHR };
 }
 
-/** Pulls editable values from the user's existing Google Sheet (authenticated OAuth). */
+/** Pulls editable values from BOTH "All" and "Per Product" tabs (authenticated OAuth). */
 export async function pullCatalogFromSheet(params: {
   accessToken: string;
   spreadsheetId: string;
   tabName?: string;
 }): Promise<PulledSheetState & { tabName: string }> {
   const { accessToken, spreadsheetId } = params;
-  const tabInfo = await resolveExistingTab(spreadsheetId, accessToken, params.tabName);
-  const quoted = quoteSheetName(tabInfo.tabName);
-  const res = await sheetsFetch<{ values?: unknown[][] }>(
+  const { allTab, perProductTab } = await resolveExistingTabs(
+    spreadsheetId,
+    accessToken,
+    params.tabName
+  );
+  const allQuoted = quoteSheetName(allTab.tabName);
+  const allRes = await sheetsFetch<{ values?: unknown[][] }>(
     `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(
-      `${quoted}!A1:K100`
+      `${allQuoted}!A1:K100`
     )}?valueRenderOption=UNFORMATTED_VALUE`,
     accessToken
   );
-  const extracted = extractRowsFromMatrix(res.values ?? []);
-  return { ...extracted, tabName: tabInfo.tabName };
+  const allExtracted = extractRowsFromMatrix(allRes.values ?? []);
+
+  let perProductRows: SheetRowProduct[] | undefined;
+  let perProductEmpty = false;
+  if (perProductTab) {
+    const ppQuoted = quoteSheetName(perProductTab.tabName);
+    const ppRes = await sheetsFetch<{ values?: unknown[][] }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(
+        `${ppQuoted}!A1:K100`
+      )}?valueRenderOption=UNFORMATTED_VALUE`,
+      accessToken
+    );
+    const ppExtracted = extractRowsFromMatrix(ppRes.values ?? []);
+    perProductRows = ppExtracted.rows;
+    perProductEmpty = ppExtracted.rows.length === 0;
+  }
+
+  return {
+    rows: allExtracted.rows,
+    perProductRows,
+    perProductEmpty,
+    accumulatedRevenueKHR: allExtracted.accumulatedRevenueKHR,
+    tabName: allTab.tabName,
+  };
 }
 
 /** Read-only fallback pull from a public ("Anyone with the link can view") Google Sheet. */
@@ -561,41 +890,93 @@ export async function pullCatalogFromPublicSheet(
   const res = await fetch(
     `/api/sheets/public-pull?spreadsheetId=${encodeURIComponent(spreadsheetId)}`
   );
-  const body = (await res.json().catch(() => ({}))) as { csv?: string; error?: string };
-  if (!res.ok || !body.csv) {
+  const body = (await res.json().catch(() => ({}))) as {
+    csv?: string;
+    allCsv?: string;
+    perProductCsv?: string;
+    error?: string;
+  };
+  const allCsv = body.allCsv || body.csv;
+  if (!res.ok || !allCsv) {
     throw new Error(body.error || 'Could not read public Google Sheet.');
   }
-  const matrix = parseCsv(body.csv);
-  return extractRowsFromMatrix(matrix);
+  const allExtracted = extractRowsFromMatrix(parseCsv(allCsv));
+  let perProductRows: SheetRowProduct[] | undefined;
+  let perProductEmpty = false;
+  if (body.perProductCsv) {
+    const ppExtracted = extractRowsFromMatrix(parseCsv(body.perProductCsv));
+    perProductRows = ppExtracted.rows;
+    perProductEmpty = ppExtracted.rows.length === 0;
+  }
+  return {
+    rows: allExtracted.rows,
+    perProductRows,
+    perProductEmpty,
+    accumulatedRevenueKHR: allExtracted.accumulatedRevenueKHR,
+  };
 }
 
-export const APPS_SCRIPT_CODE = `function detectCols_(vals) {
-  var hRow = 0, nameC = 0, catC = -1, origC = 1, priceC = 2, stockC = 3, soldC = 4, leftC = 5, profC = 6;
+export const APPS_SCRIPT_CODE = `function normTitle_(t) {
+  return String(t || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function findTabs_(ss) {
+  var sheets = ss.getSheets();
+  var allSheet = null, perProductSheet = null;
+  for (var i = 0; i < sheets.length; i++) {
+    var nt = normTitle_(sheets[i].getName());
+    if (nt === 'perproduct') perProductSheet = sheets[i];
+    else if (nt === 'all') allSheet = sheets[i];
+  }
+  if (!allSheet) {
+    for (var j = 0; j < sheets.length; j++) {
+      if (normTitle_(sheets[j].getName()) !== 'perproduct') { allSheet = sheets[j]; break; }
+    }
+  }
+  if (!allSheet) allSheet = sheets[0];
+  return { allSheet: allSheet, perProductSheet: perProductSheet };
+}
+
+function detectCols_(vals) {
+  var hRow = 0, nameC = 1, catC = 0, origC = 2, priceC = 3, stockC = -1, soldC = 4, leftC = -1, profC = -1, revC = -1;
   for (var r = 0; r < Math.min(10, vals.length); r++) {
     var row = vals[r].map(function(v){ return String(v || '').trim().toLowerCase(); });
     var fn = row.findIndex(function(c){ return c.indexOf('product') >= 0 || c === 'item' || c === 'name'; });
-    if (fn >= 0) {
+    var hasCol = row.some(function(c){ return c.indexOf('price') >= 0 || c.indexOf('stock') >= 0 || c.indexOf('order') >= 0; });
+    if (fn >= 0 && hasCol) {
       hRow = r; nameC = fn;
       var cat = row.findIndex(function(c){ return c === 'category' || c.indexOf('category') >= 0 || c === 'cat'; });
-      var o = row.findIndex(function(c){ return c.indexOf('original') >= 0 || c.indexOf('cost') >= 0; });
-      var p = row.findIndex(function(c, i){ return i !== o && (c === 'price' || (c.indexOf('price') >= 0 && c.indexOf('original') < 0)); });
+      var o = row.findIndex(function(c){ return c.indexOf('original') >= 0 || c.indexOf('cost') >= 0 || c === 'orig'; });
+      var p = row.findIndex(function(c, i){ return i !== o && (c === 'price' || c.indexOf('selling') >= 0 || c.indexOf('sell') >= 0 || (c.indexOf('price') >= 0 && c.indexOf('original') < 0)); });
       var s = row.findIndex(function(c){ return c.indexOf('total stock') >= 0 || c === 'stock'; });
-      var sl = row.findIndex(function(c){ return c.indexOf('sale') >= 0 || c.indexOf('sold') >= 0; });
-      var cur = row.findIndex(function(c){ return c.indexOf('current') >= 0 || c.indexOf('left') >= 0; });
+      var sl = row.findIndex(function(c){ return c.indexOf('total order') >= 0 || c.indexOf('order') >= 0 || c.indexOf('sale') >= 0 || c.indexOf('sold') >= 0; });
+      var cur = row.findIndex(function(c){ return c.indexOf('current') >= 0 || c.indexOf('left') >= 0 || c.indexOf('remain') >= 0; });
       var pr = row.findIndex(function(c){ return c.indexOf('profit') >= 0; });
-      if (cat >= 0) catC = cat;
-      if (o >= 0) origC = o; if (p >= 0) priceC = p; if (s >= 0) stockC = s;
-      if (sl >= 0) soldC = sl; if (cur >= 0) leftC = cur; if (pr >= 0) profC = pr;
+      var rv = row.findIndex(function(c){ return c.indexOf('revenue') >= 0; });
+      catC = cat >= 0 ? cat : -1;
+      origC = o >= 0 ? o : nameC + 1;
+      priceC = p >= 0 ? p : origC + 1;
+      stockC = s >= 0 ? s : -1;
+      soldC = sl >= 0 ? sl : (stockC >= 0 ? stockC + 1 : priceC + 1);
+      leftC = cur >= 0 ? cur : -1;
+      profC = pr >= 0 ? pr : -1;
+      revC = rv >= 0 ? rv : -1;
       break;
     }
   }
-  var totalSalesRow = -1, totalProfitRow = -1;
+  var totalOrdersRow = -1, accumProfitRow = -1, accumRevRow = -1, tipsRow = -1;
+  var totalOrdersLC = soldC, accumProfitLC = soldC, accumRevLC = soldC, tipsLC = soldC;
   for (var r2 = hRow + 1; r2 < vals.length; r2++) {
-    var joined = vals[r2].join(' ').toLowerCase();
-    if (joined.indexOf('total sales') >= 0 || joined.indexOf('total sale') >= 0) totalSalesRow = r2;
-    if (joined.indexOf('total profit') >= 0) totalProfitRow = r2;
+    for (var c2 = 0; c2 < vals[r2].length; c2++) {
+      var t = String(vals[r2][c2] || '').trim().toLowerCase();
+      if (!t) continue;
+      if (t.indexOf('total order') === 0 || t.indexOf('total sale') === 0) { totalOrdersRow = r2; totalOrdersLC = c2; }
+      else if (t.indexOf('accumulated profit') === 0 || t.indexOf('total profit') === 0) { accumProfitRow = r2; accumProfitLC = c2; }
+      else if (t.indexOf('accumulated revenue') === 0 || t.indexOf('total revenue') === 0) { accumRevRow = r2; accumRevLC = c2; }
+      else if (t === 'tip' || t === 'tips' || t.indexOf('tip') === 0) { tipsRow = r2; tipsLC = c2; }
+    }
   }
-  return { hRow: hRow, nameC: nameC, catC: catC, origC: origC, priceC: priceC, stockC: stockC, soldC: soldC, leftC: leftC, profC: profC, totalSalesRow: totalSalesRow, totalProfitRow: totalProfitRow };
+  return { hRow: hRow, nameC: nameC, catC: catC, origC: origC, priceC: priceC, stockC: stockC, soldC: soldC, leftC: leftC, profC: profC, revC: revC, totalOrdersRow: totalOrdersRow, accumProfitRow: accumProfitRow, accumRevRow: accumRevRow, tipsRow: tipsRow, totalOrdersLC: totalOrdersLC, accumProfitLC: accumProfitLC, accumRevLC: accumRevLC, tipsLC: tipsLC };
 }
 
 function colLet_(idx) {
@@ -647,85 +1028,202 @@ function normCat_(v) {
   return bestD <= (s.length >= 5 ? 2 : 1) ? best : null;
 }
 
-function rowHasFormula_(rowForms) {
-  if (!rowForms) return false;
-  for (var i = 0; i < rowForms.length; i++) {
-    if (String(rowForms[i] || '').trim().indexOf('=') === 0) return true;
+function findFormulaAfter_(rowForms, minCol) {
+  if (!rowForms) return '';
+  for (var i = minCol + 1; i < rowForms.length; i++) {
+    var f = String(rowForms[i] || '').trim();
+    if (f.indexOf('=') === 0) return f;
   }
-  return false;
+  return '';
 }
 
-function doGet() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  var maxR = Math.min(sheet.getLastRow(), 80);
+function extractSheetRows_(sheet) {
+  if (!sheet) return { rows: [], accumRev: null };
+  var maxR = Math.min(Math.max(sheet.getLastRow(), 1), 100);
   var maxC = Math.min(Math.max(sheet.getLastColumn(), 8), 11);
   var vals = maxR > 0 ? sheet.getRange(1, 1, maxR, maxC).getValues() : [];
   var m = detectCols_(vals);
   var rows = [];
+  var accumRev = null;
   for (var r = m.hRow + 1; r < vals.length; r++) {
     var row = vals[r];
     var joined = row.join(' ').toLowerCase();
-    if (joined.indexOf('total sales') >= 0 || joined.indexOf('total sale') >= 0 || joined.indexOf('total profit') >= 0) continue;
+    if (m.accumRevRow === r || joined.indexOf('accumulated revenue') >= 0 || joined.indexOf('total revenue') >= 0) {
+      for (var rc = m.accumRevLC + 1; rc < row.length; rc++) {
+        var rv = cleanNum_(row[rc]);
+        if (rv !== null) { accumRev = rv; break; }
+      }
+      continue;
+    }
+    if (m.tipsRow === r || joined.indexOf('total order') >= 0 || joined.indexOf('total sale') >= 0 || joined.indexOf('total profit') >= 0 || joined.indexOf('accumulated profit') >= 0) continue;
     var nm = String(row[m.nameC] || '').trim();
+    var nmLow = nm.toLowerCase();
+    if (nmLow === 'tip' || nmLow === 'tips' || nmLow === 'totals') continue;
     var rawCat = m.catC >= 0 ? String(row[m.catC] || '').trim() : '';
     var cat = m.catC >= 0 ? (normCat_(rawCat) || rawCat || null) : null;
-    var o = cleanNum_(row[m.origC]), p = cleanNum_(row[m.priceC]), s = cleanNum_(row[m.stockC]), sl = cleanNum_(row[m.soldC]);
+    var o = cleanNum_(row[m.origC]), p = cleanNum_(row[m.priceC]);
+    var s = m.stockC >= 0 ? cleanNum_(row[m.stockC]) : null;
+    var sl = cleanNum_(row[m.soldC]);
     if (!nm || (/^\\d+$/.test(nm) && o === null && p === null && s === null && sl === null)) continue;
-    rows.push({ name: nm, category: cat, originalPriceKHR: o === null ? null : Math.max(0, Math.round(o)), priceKHR: Math.max(0, Math.round(p || 0)), totalStock: Math.max(0, Math.round(s || 0)), soldQty: Math.max(0, Math.round(sl || 0)), rowIndex: r + 1 });
+    rows.push({
+      name: nm,
+      category: cat,
+      originalPriceKHR: o === null ? null : Math.max(0, Math.round(o)),
+      priceKHR: Math.max(0, Math.round(p || 0)),
+      totalStock: s === null ? null : Math.max(0, Math.round(s)),
+      soldQty: Math.max(0, Math.round(sl || 0)),
+      rowIndex: r + 1
+    });
   }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, tabName: sheet.getName(), rows: rows })).setMimeType(ContentService.MimeType.JSON);
+  return { rows: rows, accumRev: accumRev };
+}
+
+function doGet() {
+  var tabs = findTabs_(SpreadsheetApp.getActiveSpreadsheet());
+  var allRes = extractSheetRows_(tabs.allSheet);
+  var ppRes = extractSheetRows_(tabs.perProductSheet);
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    scriptVersion: 2,
+    tabName: tabs.allSheet.getName(),
+    perProductTabName: tabs.perProductSheet ? tabs.perProductSheet.getName() : '',
+    rows: allRes.rows,
+    perProductRows: ppRes.rows,
+    perProductEmpty: tabs.perProductSheet ? ppRes.rows.length === 0 : false,
+    accumulatedRevenueKHR: allRes.accumRev
+  })).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
   var payload = JSON.parse(e.postData.contents || '{}');
   var items = payload.products || [];
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  var maxR = Math.min(Math.max(sheet.getLastRow(), items.length + 6), 80);
+  var tipKHR = Math.max(0, Math.round(Number(payload.tipKHR || 0)));
+  var tabs = findTabs_(SpreadsheetApp.getActiveSpreadsheet());
+  var pp = tabs.perProductSheet;
+  var ppName = pp ? pp.getName() : 'Per Product';
+  var ppRevColLet = 'F';
+  var ppMaxRow = Math.max(items.length + 1, 50);
+
+  if (pp) {
+    var ppMaxR = Math.min(Math.max(pp.getLastRow(), items.length + 6, 30), 100);
+    var ppMaxC = Math.min(Math.max(pp.getLastColumn(), 6), 11);
+    var ppRng = pp.getRange(1, 1, ppMaxR, ppMaxC);
+    var ppVals = ppRng.getValues();
+    var ppForms = ppRng.getFormulas();
+    var pm = detectCols_(ppVals);
+    var pStart = pm.hRow + 1;
+    var pStop = Math.min(pm.totalOrdersRow >= 0 ? pm.totalOrdersRow : 999, pm.accumProfitRow >= 0 ? pm.accumProfitRow : 999, pm.accumRevRow >= 0 ? pm.accumRevRow : 999, pm.tipsRow >= 0 ? pm.tipsRow : 999);
+    var pCap = pStop < 999 ? Math.max(0, pStop - pStart) : Math.max(items.length, 25);
+    var pnL = colLet_(pm.nameC), ppL = colLet_(pm.priceC), pslL = colLet_(pm.soldC);
+    var prvC = pm.revC >= 0 ? pm.revC : pm.soldC + 1;
+    ppRevColLet = colLet_(prvC);
+    ppMaxRow = Math.max(pStart + items.length, ppMaxRow);
+    for (var pi = 0; pi < pCap; pi++) {
+      var pr1 = pStart + pi + 1;
+      var pRowF = ppForms[pStart + pi] || [];
+      if (pi < items.length) {
+        var pit = items[pi];
+        if (pm.catC >= 0 && pit.category) pp.getRange(pr1, pm.catC + 1).setValue(pit.category);
+        pp.getRange(pr1, pm.nameC + 1).setValue(pit.name);
+        pp.getRange(pr1, pm.origC + 1).setValue(pit.originalPriceKHR);
+        pp.getRange(pr1, pm.priceC + 1).setValue(pit.priceKHR);
+        pp.getRange(pr1, pm.soldC + 1).setValue(pit.soldQty);
+        if (!String(pRowF[prvC] || '').trim()) {
+          pp.getRange(pr1, prvC + 1).setFormula('=IF(' + pnL + pr1 + '="","",' + ppL + pr1 + '*' + pslL + pr1 + ')');
+        }
+      } else if (ppVals[pStart + pi] && String(ppVals[pStart + pi][pm.nameC] || '').trim() && !/^\\d+$/.test(String(ppVals[pStart + pi][pm.nameC]).trim())) {
+        if (pm.catC >= 0) pp.getRange(pr1, pm.catC + 1).setValue('');
+        pp.getRange(pr1, pm.nameC + 1).setValue('');
+        pp.getRange(pr1, pm.origC + 1).setValue('');
+        pp.getRange(pr1, pm.priceC + 1).setValue('');
+        pp.getRange(pr1, pm.soldC + 1).setValue('');
+      }
+    }
+  }
+
+  var sheet = tabs.allSheet;
+  var maxR = Math.min(Math.max(sheet.getLastRow(), items.length + 10), 100);
   var maxC = Math.min(Math.max(sheet.getLastColumn(), 8), 11);
   var rng = sheet.getRange(1, 1, maxR, maxC);
   var vals = rng.getValues();
   var forms = rng.getFormulas();
   var m = detectCols_(vals);
   var startR = m.hRow + 1;
-  var stopR = Math.min(m.totalSalesRow > 0 ? m.totalSalesRow : 999, m.totalProfitRow > 0 ? m.totalProfitRow : 999);
-  var cap = stopR < 999 ? Math.max(0, stopR - startR) : Math.max(items.length, 16);
-  var nL = colLet_(m.nameC), oL = colLet_(m.origC), pL = colLet_(m.priceC), stL = colLet_(m.stockC), slL = colLet_(m.soldC);
+  var stopR = Math.min(m.totalOrdersRow >= 0 ? m.totalOrdersRow : 999, m.accumProfitRow >= 0 ? m.accumProfitRow : 999, m.accumRevRow >= 0 ? m.accumRevRow : 999, m.tipsRow >= 0 ? m.tipsRow : 999);
+  var cap = stopR < 999 ? Math.max(0, stopR - startR) : Math.max(items.length, 22);
+  var stIdx = m.stockC >= 0 ? m.stockC : m.priceC + 1;
+  var lIdx = m.leftC >= 0 ? m.leftC : m.soldC + 1;
+  var prIdx = m.profC >= 0 ? m.profC : lIdx + 1;
+  var nL = colLet_(m.nameC), oL = colLet_(m.origC), pL = colLet_(m.priceC), stL = colLet_(stIdx), slL = colLet_(m.soldC);
+
   for (var i = 0; i < cap; i++) {
     var r1 = startR + i + 1;
     var rowF = forms[startR + i] || [];
     if (i < items.length) {
       var it = items[i];
-      sheet.getRange(r1, m.nameC + 1).setValue(it.name);
       if (m.catC >= 0 && it.category) sheet.getRange(r1, m.catC + 1).setValue(it.category);
+      sheet.getRange(r1, m.nameC + 1).setValue(it.name);
       sheet.getRange(r1, m.origC + 1).setValue(it.originalPriceKHR);
       sheet.getRange(r1, m.priceC + 1).setValue(it.priceKHR);
-      sheet.getRange(r1, m.stockC + 1).setValue(it.totalStock);
+      sheet.getRange(r1, stIdx + 1).setValue(it.totalStock);
       sheet.getRange(r1, m.soldC + 1).setValue(it.soldQty);
-      if (!String(rowF[m.leftC] || '').trim()) sheet.getRange(r1, m.leftC + 1).setFormula('=IF(' + nL + r1 + '="","", ' + stL + r1 + '-' + slL + r1 + ')');
-      if (!String(rowF[m.profC] || '').trim()) sheet.getRange(r1, m.profC + 1).setFormula('=IF(' + nL + r1 + '="","", ' + slL + r1 + '*(' + pL + r1 + '-' + oL + r1 + '))');
+      if (!String(rowF[lIdx] || '').trim()) sheet.getRange(r1, lIdx + 1).setFormula('=IF(' + nL + r1 + '="","",' + stL + r1 + '-' + slL + r1 + ')');
+      if (!String(rowF[prIdx] || '').trim()) sheet.getRange(r1, prIdx + 1).setFormula('=IF(' + nL + r1 + '="","",(' + pL + r1 + '-' + oL + r1 + ')*' + slL + r1 + ')');
     } else if (vals[startR + i] && String(vals[startR + i][m.nameC] || '').trim() && !/^\\d+$/.test(String(vals[startR + i][m.nameC]).trim())) {
-      sheet.getRange(r1, m.nameC + 1).setValue('');
       if (m.catC >= 0) sheet.getRange(r1, m.catC + 1).setValue('');
+      sheet.getRange(r1, m.nameC + 1).setValue('');
       sheet.getRange(r1, m.origC + 1).setValue('');
       sheet.getRange(r1, m.priceC + 1).setValue('');
-      sheet.getRange(r1, m.stockC + 1).setValue('');
+      sheet.getRange(r1, stIdx + 1).setValue('');
       sheet.getRange(r1, m.soldC + 1).setValue('');
     }
   }
-  var firstR1 = startR + 1, lastR1 = startR + cap, prL = colLet_(m.profC);
-  if (m.totalSalesRow >= 0 && !rowHasFormula_(forms[m.totalSalesRow])) {
-    sheet.getRange(m.totalSalesRow + 1, m.profC + 1).setFormula('=SUMPRODUCT(' + pL + firstR1 + ':' + pL + lastR1 + ',' + slL + firstR1 + ':' + slL + lastR1 + ')');
+
+  var sharedValC = -1;
+  var sPairs = [[m.totalOrdersRow, m.totalOrdersLC], [m.accumProfitRow, m.accumProfitLC], [m.accumRevRow, m.accumRevLC], [m.tipsRow, m.tipsLC]];
+  for (var si = 0; si < sPairs.length; si++) {
+    var srIdx = sPairs[si][0], slColIdx = sPairs[si][1];
+    if (srIdx < 0) continue;
+    var sRow = vals[srIdx] || [];
+    for (var sc = slColIdx + 1; sc < sRow.length; sc++) {
+      var cellTxt = String(sRow[sc] || '').trim();
+      if (cellTxt && (cellTxt.indexOf('=') === 0 || /^[-៛$\\d,.\\s]+$/.test(cellTxt))) { sharedValC = sc; break; }
+    }
+    if (sharedValC >= 0) break;
   }
-  if (m.totalProfitRow >= 0 && !rowHasFormula_(forms[m.totalProfitRow])) {
-    sheet.getRange(m.totalProfitRow + 1, m.profC + 1).setFormula('=SUM(' + prL + firstR1 + ':' + prL + lastR1 + ')');
+  var pickTargetC = function(lc) {
+    if (sharedValC > lc) return sharedValC;
+    if (prIdx > lc) return prIdx;
+    if (stIdx > lc) return stIdx;
+    return lc + 1;
+  };
+  var firstR1 = startR + 1, lastR1 = startR + cap, prL = colLet_(prIdx);
+  if (m.totalOrdersRow >= 0) {
+    var fOrders = findFormulaAfter_(forms[m.totalOrdersRow], m.totalOrdersLC);
+    if (!fOrders || fOrders.toUpperCase().indexOf('SUMPRODUCT') >= 0) {
+      sheet.getRange(m.totalOrdersRow + 1, pickTargetC(m.totalOrdersLC) + 1).setFormula('=SUM(' + slL + firstR1 + ':' + slL + lastR1 + ')');
+    }
   }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, tabName: sheet.getName(), written: Math.min(items.length, cap) })).setMimeType(ContentService.MimeType.JSON);
+  if (m.accumProfitRow >= 0 && !findFormulaAfter_(forms[m.accumProfitRow], m.accumProfitLC)) {
+    sheet.getRange(m.accumProfitRow + 1, pickTargetC(m.accumProfitLC) + 1).setFormula('=SUM(' + prL + firstR1 + ':' + prL + lastR1 + ')');
+  }
+  if (m.accumRevRow >= 0 && !findFormulaAfter_(forms[m.accumRevRow], m.accumRevLC)) {
+    var revF = pp
+      ? '=SUM(\\'' + ppName.replace(/'/g, "\\'\\'") + '\\'!' + ppRevColLet + '2:' + ppRevColLet + ppMaxRow + ')'
+      : '=SUMPRODUCT(' + pL + firstR1 + ':' + pL + lastR1 + ',' + slL + firstR1 + ':' + slL + lastR1 + ')';
+    sheet.getRange(m.accumRevRow + 1, pickTargetC(m.accumRevLC) + 1).setFormula(revF);
+  }
+  if (m.tipsRow >= 0) {
+    sheet.getRange(m.tipsRow + 1, pickTargetC(m.tipsLC) + 1).setValue(tipKHR);
+  }
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, scriptVersion: 2, tabName: sheet.getName(), written: Math.min(items.length, cap) })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
 export async function pushToBridge(
   scriptUrl: string,
-  products: PosProduct[]
-): Promise<{ tabName?: string; written?: number }> {
+  products: PosProduct[],
+  tipKHR = 0
+): Promise<{ tabName?: string; written?: number; scriptVersion?: number }> {
   const ordered = [...products]
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
     .map((p) => {
@@ -743,11 +1241,17 @@ export async function pushToBridge(
   const res = await fetch('/api/sheets/bridge', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scriptUrl, action: 'push', products: ordered }),
+    body: JSON.stringify({
+      scriptUrl,
+      action: 'push',
+      products: ordered,
+      tipKHR: Math.max(0, Math.round(tipKHR)),
+    }),
   });
   const body = (await res.json().catch(() => ({}))) as {
     tabName?: string;
     written?: number;
+    scriptVersion?: number;
     error?: string;
   };
   if (!res.ok) {
@@ -758,7 +1262,7 @@ export async function pushToBridge(
 
 export async function pullFromBridge(
   scriptUrl: string
-): Promise<PulledSheetState & { tabName?: string }> {
+): Promise<PulledSheetState & { tabName?: string; perProductTabName?: string }> {
   const res = await fetch('/api/sheets/bridge', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -766,30 +1270,54 @@ export async function pullFromBridge(
   });
   const body = (await res.json().catch(() => ({}))) as {
     rows?: SheetRowProduct[];
+    perProductRows?: SheetRowProduct[];
+    perProductEmpty?: boolean;
+    accumulatedRevenueKHR?: number | null;
+    scriptVersion?: number;
     tabName?: string;
+    perProductTabName?: string;
     error?: string;
   };
   if (!res.ok || !Array.isArray(body.rows)) {
     throw new Error(body.error || 'Failed to pull from Google Sheet bridge.');
   }
-  return {
-    rows: body.rows.map((r) => ({
+  const normalizeList = (list: SheetRowProduct[]) =>
+    list.map((r) => ({
       ...r,
       category: normalizePosCategory((r as { category?: unknown }).category),
-    })),
+    }));
+
+  return {
+    rows: normalizeList(body.rows),
+    perProductRows: Array.isArray(body.perProductRows)
+      ? normalizeList(body.perProductRows)
+      : undefined,
+    perProductEmpty: Boolean(body.perProductEmpty),
+    accumulatedRevenueKHR:
+      typeof body.accumulatedRevenueKHR === 'number'
+        ? body.accumulatedRevenueKHR
+        : null,
+    scriptVersion: typeof body.scriptVersion === 'number' ? body.scriptVersion : 1,
     tabName: body.tabName,
+    perProductTabName: body.perProductTabName,
   };
 }
 
-/** Creates a brand new spreadsheet with the user's exact clean column layout (no images). */
+/** Creates a brand new two-tab spreadsheet matching Per Product + All layout (no images). */
 export async function createGvaSpreadsheet(
   accessToken: string,
-  products: PosProduct[]
+  products: PosProduct[],
+  tipKHR = 0
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;
   tabName: string;
 }> {
+  const ordered = [...products].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+  );
+  const rowCount = Math.max(30, ordered.length + 12);
+
   const created = await sheetsFetch<SpreadsheetMeta>(SHEETS_BASE, accessToken, {
     method: 'POST',
     body: JSON.stringify({
@@ -801,11 +1329,23 @@ export async function createGvaSpreadsheet(
       sheets: [
         {
           properties: {
-            sheetId: 0,
-            title: DEFAULT_TAB_NAME,
+            sheetId: 1,
+            title: PER_PRODUCT_TAB_NAME,
             index: 0,
             gridProperties: {
-              rowCount: Math.max(30, products.length + 12),
+              rowCount,
+              columnCount: 6,
+              frozenRowCount: 1,
+            },
+          },
+        },
+        {
+          properties: {
+            sheetId: 0,
+            title: DEFAULT_TAB_NAME,
+            index: 1,
+            gridProperties: {
+              rowCount,
               columnCount: 8,
               frozenRowCount: 1,
             },
@@ -819,73 +1359,166 @@ export async function createGvaSpreadsheet(
   const spreadsheetUrl =
     created.spreadsheetUrl ||
     `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
-  const quoted = quoteSheetName(DEFAULT_TAB_NAME);
 
-  const ordered = [...products].sort(
-    (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
-  );
-  const rows: (string | number)[][] = [
-    ['Product Name', 'Category', 'Original Price', 'Price', 'Total Stock', 'Sale(s)', 'Current Stock', 'Profit (Riel)'],
+  const ppRows: (string | number)[][] = [
+    ['Category', 'Product', 'Original Price', 'Selling Price', 'Total Orders', 'Total Revenue'],
   ];
   ordered.forEach((p, i) => {
     const r = i + 2;
     const econ = getUnitEconomics(p);
-    rows.push([
-      p.name.trim(),
+    ppRows.push([
       p.category,
+      p.name.trim(),
+      Math.round(econ.unitCostKHR),
+      Math.round(p.priceKHR),
+      Math.round(p.soldQty),
+      `=D${r}*E${r}`,
+    ]);
+  });
+
+  const allRows: (string | number)[][] = [
+    ['Category', 'Product Name', 'Original Price', 'Selling Price', 'Total Stock', 'Order(s)', 'Current Stock', 'Profit (Riel)'],
+  ];
+  ordered.forEach((p, i) => {
+    const r = i + 2;
+    const econ = getUnitEconomics(p);
+    allRows.push([
+      p.category,
+      p.name.trim(),
       Math.round(econ.unitCostKHR),
       Math.round(p.priceKHR),
       Math.round(p.totalStock),
       Math.round(p.soldQty),
       `=E${r}-F${r}`,
-      `=F${r}*(D${r}-C${r})`,
+      `=(D${r}-C${r})*F${r}`,
     ]);
   });
   const lastRow = Math.max(2, ordered.length + 1);
-  rows.push(['', '', '', '', '', '', '', '']);
-  rows.push(['', '', 'Total Sales', '', `=SUMPRODUCT(D2:D${lastRow},F2:F${lastRow})`, '', '', '']);
-  rows.push(['', '', 'Total Profit (Riel)', '', `=SUM(H2:H${lastRow})`, '', '', '']);
+  allRows.push(['', '', '', '', '', '', '', '']);
+  allRows.push(['', '', '', '', '', 'Total Order(s)', '', `=SUM(F2:F${lastRow})`]);
+  allRows.push(['', '', '', '', '', 'Accumulated Profit (Riel)', '', `=SUM(H2:H${lastRow})`]);
+  allRows.push([
+    '',
+    '',
+    '',
+    '',
+    '',
+    'Accumulated Revenue (Riel)',
+    '',
+    `=SUM('${PER_PRODUCT_TAB_NAME}'!F2:F${Math.max(lastRow, 50)})`,
+  ]);
+  allRows.push(['', '', '', '', '', 'Tips', '', Math.max(0, Math.round(tipKHR))]);
 
   await sheetsFetch(
-    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(
-      `${quoted}!A1:H${rows.length}`
-    )}?valueInputOption=USER_ENTERED`,
-    accessToken,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        range: `${quoted}!A1:H${rows.length}`,
-        majorDimension: 'ROWS',
-        values: rows,
-      }),
-    }
-  );
-
-  // Set generous column widths on newly created sheets only
-  const widths = [220, 130, 130, 120, 120, 105, 135, 140];
-  await sheetsFetch(
-    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
     accessToken,
     {
       method: 'POST',
       body: JSON.stringify({
-        requests: widths.map((pixelSize, colIdx) => ({
-          updateDimensionProperties: {
-            range: {
-              sheetId: 0,
-              dimension: 'COLUMNS',
-              startIndex: colIdx,
-              endIndex: colIdx + 1,
-            },
-            properties: { pixelSize },
-            fields: 'pixelSize',
+        valueInputOption: 'USER_ENTERED',
+        data: [
+          {
+            range: `${quoteSheetName(PER_PRODUCT_TAB_NAME)}!A1:F${ppRows.length}`,
+            values: ppRows,
           },
-        })),
+          {
+            range: `${quoteSheetName(DEFAULT_TAB_NAME)}!A1:H${allRows.length}`,
+            values: allRows,
+          },
+        ],
       }),
     }
   );
 
   return { spreadsheetId, spreadsheetUrl, tabName: DEFAULT_TAB_NAME };
+}
+
+/**
+ * Reconciles rows from BOTH "All" (primary, includes Total Stock) and "Per Product"
+ * (secondary, can contribute edits or new products).
+ */
+export function mergeTwoTabRows(
+  currentProducts: PosProduct[],
+  allRows: SheetRowProduct[],
+  perProductRows?: SheetRowProduct[]
+): { mergedRows: SheetRowProduct[]; tabsDiffer: boolean } {
+  if (!perProductRows || perProductRows.length === 0) {
+    return {
+      mergedRows: allRows,
+      tabsDiffer: perProductRows !== undefined && allRows.length > 0,
+    };
+  }
+
+  const posByName = new Map<string, PosProduct>();
+  currentProducts.forEach((p) => posByName.set(p.name.trim().toLowerCase(), p));
+
+  const ppByName = new Map<string, SheetRowProduct>();
+  perProductRows.forEach((r) => ppByName.set(r.name.trim().toLowerCase(), r));
+
+  let tabsDiffer = allRows.length !== perProductRows.length;
+  const seenKeys = new Set<string>();
+
+  const mergedRows = allRows.map((ar) => {
+    const key = ar.name.trim().toLowerCase();
+    seenKeys.add(key);
+    const pp = ppByName.get(key);
+    if (!pp) {
+      tabsDiffer = true;
+      return ar;
+    }
+
+    const pos = posByName.get(key);
+    const posOrig = pos ? Math.round(getUnitEconomics(pos).unitCostKHR) : null;
+    const posPrice = pos ? Math.round(pos.priceKHR) : null;
+    const posSold = pos ? Math.round(pos.soldQty) : null;
+
+    const sameOrig = ar.originalPriceKHR === pp.originalPriceKHR;
+    const samePrice = ar.priceKHR === pp.priceKHR;
+    const sameSold = ar.soldQty === pp.soldQty;
+    const sameCat = (ar.category ?? null) === (pp.category ?? null);
+    if (!sameOrig || !samePrice || !sameSold || !sameCat) {
+      tabsDiffer = true;
+    }
+
+    const nextOrig =
+      !sameOrig && posOrig !== null && ar.originalPriceKHR === posOrig && pp.originalPriceKHR !== null
+        ? pp.originalPriceKHR
+        : ar.originalPriceKHR;
+    const nextPrice =
+      !samePrice && posPrice !== null && ar.priceKHR === posPrice
+        ? pp.priceKHR
+        : ar.priceKHR;
+    const nextSold =
+      !sameSold && posSold !== null && ar.soldQty === posSold
+        ? pp.soldQty
+        : ar.soldQty;
+    const nextCat =
+      !sameCat && pos && ar.category === pos.category && pp.category
+        ? pp.category
+        : ar.category ?? pp.category;
+
+    return {
+      ...ar,
+      category: nextCat,
+      originalPriceKHR: nextOrig,
+      priceKHR: nextPrice,
+      soldQty: nextSold,
+    };
+  });
+
+  perProductRows.forEach((pp) => {
+    const key = pp.name.trim().toLowerCase();
+    if (!seenKeys.has(key)) {
+      tabsDiffer = true;
+      const existingPos = posByName.get(key);
+      mergedRows.push({
+        ...pp,
+        totalStock: existingPos ? Math.round(existingPos.totalStock) : 0,
+      });
+    }
+  });
+
+  return { mergedRows, tabsDiffer };
 }
 
 /** Merges rows pulled from Google Sheets into Firestore products (preserving images!). */
@@ -908,12 +1541,18 @@ export function diffSheetRowsIntoProducts(
     const singularKey = key.endsWith('s') ? key.slice(0, -1) : `${key}s`;
     const pluralMatch = byName.get(singularKey);
     if (pluralMatch) return pluralMatch;
-    const candidate = ordered[idx];
-    if (
-      candidate &&
-      !sheetRows.some((sr, srIdx) => srIdx !== idx && sr.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())
-    ) {
-      return candidate;
+    if (sheetRows.length === ordered.length) {
+      const candidate = ordered[idx];
+      if (
+        candidate &&
+        !sheetRows.some(
+          (sr, srIdx) =>
+            srIdx !== idx &&
+            sr.name.trim().toLowerCase() === candidate.name.trim().toLowerCase()
+        )
+      ) {
+        return candidate;
+      }
     }
     return undefined;
   };
@@ -929,15 +1568,24 @@ export function diffSheetRowsIntoProducts(
       const currentOrig = Math.round(econ.unitCostKHR);
       const nextOrig = row.originalPriceKHR !== null ? row.originalPriceKHR : currentOrig;
       const nextCategory = row.category ?? matched.category;
+      const nextStock =
+        row.totalStock !== null ? row.totalStock : Math.round(matched.totalStock);
 
       const nameChanged = row.name !== matched.name.trim();
       const catChanged = nextCategory !== matched.category;
       const origChanged = row.originalPriceKHR !== null && nextOrig !== currentOrig;
       const priceChanged = row.priceKHR !== Math.round(matched.priceKHR);
-      const stockChanged = row.totalStock !== Math.round(matched.totalStock);
+      const stockChanged = nextStock !== Math.round(matched.totalStock);
       const soldChanged = row.soldQty !== Math.round(matched.soldQty);
 
-      if (nameChanged || catChanged || origChanged || priceChanged || stockChanged || soldChanged) {
+      if (
+        nameChanged ||
+        catChanged ||
+        origChanged ||
+        priceChanged ||
+        stockChanged ||
+        soldChanged
+      ) {
         const keepPlus = matched.priceLabel.includes('+');
         const effectivePrice = priceChanged ? row.priceKHR : matched.priceKHR;
         const effectiveCost = origChanged ? nextOrig : matched.costKHR;
@@ -949,7 +1597,8 @@ export function diffSheetRowsIntoProducts(
                   Math.min(
                     100,
                     Math.round(
-                      ((effectivePrice - (effectiveCost ?? currentOrig)) / effectivePrice) *
+                      ((effectivePrice - (effectiveCost ?? currentOrig)) /
+                        effectivePrice) *
                         1000
                     ) / 10
                   )
@@ -968,7 +1617,7 @@ export function diffSheetRowsIntoProducts(
           priceLabel: priceChanged
             ? `${effectivePrice.toLocaleString()}៛${keepPlus ? '+' : ''}`
             : matched.priceLabel,
-          totalStock: row.totalStock,
+          totalStock: nextStock,
           soldQty: row.soldQty,
         });
       }
@@ -996,7 +1645,7 @@ export function diffSheetRowsIntoProducts(
         fixedProfitKHR: null,
         profitPct,
         imageUrl: '',
-        totalStock: row.totalStock,
+        totalStock: row.totalStock ?? 0,
         soldQty: row.soldQty,
         unitLabel: 'pc',
         note: '',

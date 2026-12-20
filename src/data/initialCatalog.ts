@@ -98,7 +98,7 @@ export const USER_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1eBhSZsOTneEo015ODy4ZjDUD6XyQblZncU6YncNZAsc/edit?usp=sharing';
 
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
-  exchangeRate: 4000,
+  exchangeRate: 4100,
   extraExpensesKHR: 0,
   tipKHR: 0,
   displayCurrency: 'KHR',
@@ -397,7 +397,7 @@ export function formatMoneyPair(
   exchangeRate: number,
   primary: DisplayCurrency
 ): { main: string; sub: string } {
-  const rate = exchangeRate > 0 ? exchangeRate : 4000;
+  const rate = exchangeRate > 0 ? exchangeRate : 4100;
   const usd = amountKHR / rate;
   if (primary === 'USD') {
     return { main: formatUSD(usd), sub: formatKHR(amountKHR) };

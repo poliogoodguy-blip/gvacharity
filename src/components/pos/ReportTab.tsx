@@ -321,7 +321,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                     onBlur={() => {
                       const val = Math.max(
                         1000,
-                        Math.min(10000, Math.round(parseFloat(rateDraft) || 4000))
+                        Math.min(10000, Math.round(parseFloat(rateDraft) || 4100))
                       );
                       setRateDraft(String(val));
                       if (val !== config.exchangeRate) {
@@ -579,9 +579,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({
               <tr className="border-b border-[#263B63] text-xs font-medium text-[#94A3B8]">
                 <th className="px-4 py-3">Product Name</th>
                 <th className="px-3 py-3 text-right">Original Price</th>
-                <th className="px-3 py-3 text-right">Price</th>
+                <th className="px-3 py-3 text-right">Selling Price</th>
                 <th className="px-3 py-3 text-right">Total Stock</th>
-                <th className="px-3 py-3 text-right">Sale(s)</th>
+                <th className="px-3 py-3 text-right">Order(s)</th>
                 <th className="px-3 py-3 text-right">Current Stock</th>
                 <th className="px-4 py-3 text-right">Profit</th>
               </tr>
@@ -604,7 +604,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                             {p.name}
                           </p>
                           <p className="text-[11px] text-[#94A3B8]">
-                            {p.category} · {Math.round(econ.effectivePct)}%
+                            {p.category}
                           </p>
                         </div>
                       </div>
@@ -642,7 +642,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
             <tfoot>
               <tr className="border-t-2 border-[#263B63] bg-[#0B1324]/70 font-bold">
                 <td className="px-4 py-3 text-[#F1F5F9]">
-                  Total Sales:{' '}
+                  Accumulated Revenue:{' '}
                   <span className="font-mono-tabular text-[#38BDF8]">
                     {formatKHR(metrics.actualRevKHR)}
                   </span>

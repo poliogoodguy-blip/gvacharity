@@ -602,15 +602,15 @@ export const GoogleSheetsPanel: React.FC<GoogleSheetsPanelProps> = ({
               {confirm.type === 'save_link'
                 ? 'Saves this online Google Sheet link for the whole team so clicking "Open Online Google Sheet" opens it directly.'
                 : confirm.type === 'connect_bridge'
-                ? `Connects your sheet bridge, writes ${productCount} items into Product Name, Category, Original Price, Price, Total Stock, and Sale(s) (no images, styling untouched), and enables 2-way auto-sync for all devices.`
+                ? `Connects your sheet bridge, writes ${productCount} items into both "Per Product" and "All" tabs (Category, Product Name, Original Price, Selling Price, Total Stock, Order(s) — no images, styling untouched), and enables 2-way auto-sync for all devices.`
                 : confirm.type === 'disconnect_bridge'
                 ? 'Stops automatic bridge sync. Your Google Sheet data and file stay untouched.'
                 : confirm.type === 'create'
-                ? `Creates a brand new online spreadsheet "${DEFAULT_SHEET_TITLE}" with ${productCount} items (no images).`
+                ? `Creates a brand new two-tab spreadsheet "${DEFAULT_SHEET_TITLE}" ("Per Product" & "All") with ${productCount} items (no images).`
                 : confirm.type === 'connect'
-                ? `Writes ${productCount} items to your spreadsheet while keeping all your styling intact.`
+                ? `Writes ${productCount} items to both tabs in your spreadsheet while keeping all your styling intact.`
                 : confirm.type === 'push'
-                ? `Writes ${productCount} items (Product Name, Category, Original Price, Price, Total Stock, Sale(s)) to Google Sheets without changing your font, colors, dropdowns, or formulas, and without adding images.`
+                ? `Writes ${productCount} items into "Per Product" and "All" tabs without changing your font, colors, dropdowns, or existing formulas, and without adding images.`
                 : confirm.type === 'public_pull'
                 ? 'Reads your public spreadsheet and updates matching items in the POS while keeping all product images.'
                 : confirm.type === 'pull'

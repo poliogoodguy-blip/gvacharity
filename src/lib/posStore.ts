@@ -205,6 +205,19 @@ export async function ensureStoreSeeded(): Promise<void> {
     const snap = await getDoc(storeRef());
     if (!snap.exists()) {
       await setDoc(storeRef(), toFirestoreConfig(DEFAULT_STORE_CONFIG));
+    } else {
+      const storeData = snap.data();
+      if (
+        storeData.exchangeRate === 4000 &&
+        typeof window !== 'undefined' &&
+        !window.localStorage.getItem('gva_rate_4100_v1')
+      ) {
+        await updateDoc(storeRef(), {
+          exchangeRate: 4100,
+          updatedAt: serverTimestamp(),
+        });
+        window.localStorage.setItem('gva_rate_4100_v1', '1');
+      }
     }
 
     const existingProducts = await getDocs(query(productsCol(), limit(100)));
