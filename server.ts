@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import publicPullHandler from './api/sheets/public-pull.ts';
+import bridgeHandler from './api/sheets/bridge.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -383,103 +385,11 @@ Every illustration MUST match this exact cohesive style:
     }
   });
 
-  // Read-only public CSV pull fallback when Google Sign-In popup is blocked
-  app.get('/api/sheets/public-pull', async (req, res) => {
-    try {
-      const rawId = String(req.query.spreadsheetId ?? '').trim();
-      if (!/^[a-zA-Z0-9_-]{15,80}$/.test(rawId)) {
-        res.status(400).json({ error: 'Invalid Google Spreadsheet ID.' });
-        return;
-      }
-      const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
-        rawId
-      )}/gviz/tq?tqx=out:csv`;
-      const upstream = await fetch(csvUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 GVA-Charity-POS' },
-      });
-      if (!upstream.ok) {
-        res.status(403).json({
-          error:
-            'Could not read sheet publicly. Set Share → "Anyone with the link" (Viewer) and try again.',
-        });
-        return;
-      }
-      const csv = await upstream.text();
-      if (csv.trimStart().startsWith('<!DOCTYPE') || csv.trimStart().startsWith('<html')) {
-        res.status(403).json({
-          error:
-            'This Google Sheet is private. Set Share → "Anyone with the link" (Viewer) to enable public pull.',
-        });
-        return;
-      }
-      res.json({ csv });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Network error';
-      res.status(502).json({ error: `Failed to fetch public sheet: ${msg}` });
-    }
-  });
+  // Read-only public CSV pull (fetches BOTH All and Per Product tabs)
+  app.get('/api/sheets/public-pull', publicPullHandler);
 
   // Zero-block Apps Script Web App bridge for full two-way sync without OAuth popups
-  app.post('/api/sheets/bridge', async (req, res) => {
-    try {
-      const { scriptUrl, action, products } = req.body ?? {};
-      const cleanUrl = typeof scriptUrl === 'string' ? scriptUrl.trim() : '';
-      if (
-        !/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(
-          cleanUrl
-        )
-      ) {
-        res.status(400).json({
-          error:
-            'Invalid Apps Script URL. It must start with https://script.google.com/macros/s/... and end with /exec',
-        });
-        return;
-      }
-
-      if (action === 'pull') {
-        const upstream = await fetch(cleanUrl, {
-          method: 'GET',
-          redirect: 'follow',
-        });
-        const text = await upstream.text();
-        if (text.trimStart().startsWith('<')) {
-          res.status(403).json({
-            error:
-              'Apps Script returned a login page. In Google Sheets Apps Script -> Deploy -> Who has access, set it to "Anyone".',
-          });
-          return;
-        }
-        const parsed = JSON.parse(text);
-        res.json(parsed);
-        return;
-      }
-
-      if (action === 'push') {
-        const upstream = await fetch(cleanUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ products: Array.isArray(products) ? products : [] }),
-          redirect: 'follow',
-        });
-        const text = await upstream.text();
-        if (text.trimStart().startsWith('<')) {
-          res.status(403).json({
-            error:
-              'Apps Script returned a login page. In Deploy settings, set Who has access to "Anyone".',
-          });
-          return;
-        }
-        const parsed = JSON.parse(text);
-        res.json(parsed);
-        return;
-      }
-
-      res.status(400).json({ error: 'Unknown bridge action.' });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Network error';
-      res.status(502).json({ error: `Apps Script bridge failed: ${msg}` });
-    }
-  });
+  app.post('/api/sheets/bridge', bridgeHandler);
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

@@ -46,12 +46,15 @@ import {
   createGvaSpreadsheet,
   DEFAULT_TAB_NAME,
   diffSheetRowsIntoProducts,
+  loadTabBaseline,
   mergeTwoTabRows,
   pullCatalogFromPublicSheet,
   pullCatalogFromSheet,
   pullFromBridge,
   pushToBridge,
   resolveExistingTab,
+  saveTabBaseline,
+  saveTabBaselineFromProducts,
   SheetsAuthError,
   syncValuesOnlyToSheet,
 } from './lib/googleSheets';
@@ -325,14 +328,18 @@ export default function App() {
           currentProducts,
           currentConfig.tipKHR ?? 0
         );
+        const isMultiTab = (res.scriptVersion ?? 1) >= 2;
         lastPushedHashRef.current = computeCatalogSyncHash(
           currentProducts,
           currentConfig.exchangeRate,
           currentConfig.extraExpensesKHR,
           currentConfig.tipKHR ?? 0
         );
+        if (isMultiTab) {
+          saveTabBaselineFromProducts(currentProducts, spreadsheetId);
+        }
         bridgeAutoInitializedRef.current = true;
-        bridgeNeedsV2UpdateRef.current = res.scriptVersion !== 2;
+        bridgeNeedsV2UpdateRef.current = !isMultiTab;
         initialSheetPullDoneRef.current = true;
         await runCloudWrite(() =>
           patchStoreConfig({
@@ -346,7 +353,9 @@ export default function App() {
         setAutoSyncEnabled(true);
         setSheetSyncState('synced');
         setSheetSyncMessage(
-          `Bridge active! Pushed ${res.written ?? currentProducts.length} items to "${res.tabName || 'Sheet1'}" — 2-way auto-sync is ON.`
+          isMultiTab
+            ? `Bridge active! Pushed ${res.written ?? currentProducts.length} items to both "Per Product" and "All" — 2-way auto-sync is ON.`
+            : 'Bridge connected, but your Apps Script is v1 (updates only the first tab). Copy the updated script below and Deploy -> Manage deployments -> New version.'
         );
       } catch (err) {
         setSheetSyncState('error');
@@ -399,6 +408,7 @@ export default function App() {
         currentConfig.extraExpensesKHR,
         currentConfig.tipKHR ?? 0
       );
+      saveTabBaselineFromProducts(currentProducts, created.spreadsheetId);
       await runCloudWrite(() =>
         patchStoreConfig({
           googleSheetId: created.spreadsheetId,
@@ -440,6 +450,7 @@ export default function App() {
           currentConfig.extraExpensesKHR,
           currentConfig.tipKHR ?? 0
         );
+        saveTabBaselineFromProducts(currentProducts, spreadsheetId);
         await runCloudWrite(() =>
           patchStoreConfig({
             googleSheetId: spreadsheetId,
@@ -488,17 +499,21 @@ export default function App() {
             items,
             cfg.tipKHR ?? 0
           );
+          const isMultiTab = (res.scriptVersion ?? 1) >= 2;
           lastPushedHashRef.current = hash;
-          bridgeNeedsV2UpdateRef.current = res.scriptVersion !== 2;
+          bridgeNeedsV2UpdateRef.current = !isMultiTab;
+          if (isMultiTab) {
+            saveTabBaselineFromProducts(items, cfg.googleSheetId);
+          }
           await patchStoreConfig({
             googleSheetTabName: res.tabName || cfg.googleSheetTabName || '',
             googleSheetLastSyncMs: Date.now(),
           });
           setSheetSyncState('synced');
           setSheetSyncMessage(
-            res.scriptVersion === 2
+            isMultiTab
               ? `Pushed ${res.written ?? items.length} items & Tips to both tabs (styling untouched).`
-              : 'Your Apps Script is outdated. Click "Copy Updated Script" below and re-deploy so both tabs + Tips sync!'
+              : 'Your Apps Script is outdated (v1 only writes Tab 1). Click "Copy Updated Script", paste into Apps Script, then Deploy -> Manage deployments -> Edit -> New version.'
           );
         } else if (googleToken && cfg.googleSheetId) {
           const result = await syncValuesOnlyToSheet({
@@ -509,6 +524,7 @@ export default function App() {
             tipKHR: cfg.tipKHR ?? 0,
           });
           lastPushedHashRef.current = hash;
+          saveTabBaselineFromProducts(items, cfg.googleSheetId);
           await patchStoreConfig({
             googleSheetTabName: result.tabName,
             googleSheetUrl: result.spreadsheetUrl,
@@ -556,6 +572,7 @@ export default function App() {
             cfg.extraExpensesKHR,
             cfg.tipKHR ?? 0
           );
+          saveTabBaseline(pulledRows, cfg.googleSheetId);
         }
 
         await bulkUpsertProducts(changedProducts);
@@ -567,15 +584,18 @@ export default function App() {
           } from ${sourceLabel}.`
         );
       } else {
-        if (forceFollowUpPush) {
+        if (!forceFollowUpPush) {
+          saveTabBaseline(pulledRows, cfg.googleSheetId);
+          if (!lastPushedHashRef.current) {
+            lastPushedHashRef.current = computeCatalogSyncHash(
+              items,
+              cfg.exchangeRate,
+              cfg.extraExpensesKHR,
+              cfg.tipKHR ?? 0
+            );
+          }
+        } else {
           lastPushedHashRef.current = '';
-        } else if (!lastPushedHashRef.current) {
-          lastPushedHashRef.current = computeCatalogSyncHash(
-            items,
-            cfg.exchangeRate,
-            cfg.extraExpensesKHR,
-            cfg.tipKHR ?? 0
-          );
         }
         if (!quietIfNoChange) {
           setSheetSyncState('synced');
@@ -594,6 +614,7 @@ export default function App() {
       if ((!canBridge && !canOAuth) || syncBusyRef.current) return;
 
       syncBusyRef.current = true;
+      let shouldPushBack = false;
       if (!quietIfNoChange) {
         setSheetSyncState('syncing');
         setSheetSyncMessage('Reading changes from Google Sheets...');
@@ -601,15 +622,15 @@ export default function App() {
       try {
         if (canBridge && cfg.googleAppsScriptUrl) {
           const pulled = await pullFromBridge(cfg.googleAppsScriptUrl);
-          const isV2 = pulled.scriptVersion === 2;
-          bridgeNeedsV2UpdateRef.current = !isV2;
+          const isMultiTab = (pulled.scriptVersion ?? 1) >= 2;
+          bridgeNeedsV2UpdateRef.current = !isMultiTab;
 
           let allRows = pulled.rows;
           let perProductRows = pulled.perProductRows;
-          let needPushSync = isV2 && Boolean(pulled.perProductEmpty);
+          const needPushSync = isMultiTab && Boolean(pulled.perProductEmpty);
 
-          if (!isV2 && cfg.googleSheetId) {
-            // Legacy v1 Apps Script targets sheets()[0] ("Per Product"): pull safely via public CSV
+          if (!isMultiTab && cfg.googleSheetId) {
+            // Legacy v1 Apps Script targets sheets()[0] ("Per Product"): pull both tabs safely via public CSV
             try {
               const pub = await pullCatalogFromPublicSheet(cfg.googleSheetId);
               if (pub.rows.length > 0) {
@@ -617,7 +638,7 @@ export default function App() {
                 perProductRows = pub.perProductRows;
               }
             } catch {
-              // Sheet is not public — keep empty without wiping products
+              // Sheet is not public — keep existing data safely
             }
           } else if (
             allRows.length > 0 &&
@@ -647,23 +668,26 @@ export default function App() {
           }
 
           if (allRows.length > 0) {
+            const baseline = loadTabBaseline(cfg.googleSheetId);
             const { mergedRows, tabsDiffer } = mergeTwoTabRows(
               productsRef.current,
               allRows,
-              perProductRows
+              perProductRows,
+              baseline
             );
+            shouldPushBack = isMultiTab && (needPushSync || tabsDiffer);
             await applyPulledRows(
               mergedRows,
               quietIfNoChange,
               pulled.tabName || 'Google Sheet',
-              isV2 && (needPushSync || tabsDiffer)
+              shouldPushBack
             );
           }
 
-          if (!isV2 && !quietIfNoChange) {
+          if (!isMultiTab && !quietIfNoChange) {
             setSheetSyncState('error');
             setSheetSyncMessage(
-              'Click "Copy Updated Script" below and deploy a new Apps Script version to sync both Per Product & All tabs + Tips.'
+              'Your Apps Script is outdated (v1 only syncs Tab 1). Click "Copy Updated Script", paste into Apps Script, then Deploy -> Manage deployments -> Edit -> New version.'
             );
           }
         } else if (googleToken && cfg.googleSheetId) {
@@ -672,16 +696,19 @@ export default function App() {
             spreadsheetId: cfg.googleSheetId,
             tabName: cfg.googleSheetTabName,
           });
+          const baseline = loadTabBaseline(cfg.googleSheetId);
           const { mergedRows, tabsDiffer } = mergeTwoTabRows(
             productsRef.current,
             pulled.rows,
-            pulled.perProductRows
+            pulled.perProductRows,
+            baseline
           );
+          shouldPushBack = Boolean(pulled.perProductEmpty) || tabsDiffer;
           await applyPulledRows(
             mergedRows,
             quietIfNoChange,
             pulled.tabName,
-            Boolean(pulled.perProductEmpty) || tabsDiffer
+            shouldPushBack
           );
         }
       } catch (err) {
@@ -692,8 +719,12 @@ export default function App() {
         initialSheetPullDoneRef.current = true;
         syncBusyRef.current = false;
       }
+
+      if (shouldPushBack) {
+        await pushToSheetInternal(false);
+      }
     },
-    [googleToken, handleSheetsError, applyPulledRows]
+    [googleToken, handleSheetsError, applyPulledRows, pushToSheetInternal]
   );
 
   const handlePublicPull = useCallback(async () => {
@@ -704,10 +735,12 @@ export default function App() {
     setSheetSyncMessage('Reading public Google Sheet...');
     try {
       const pulled = await pullCatalogFromPublicSheet(cfg.googleSheetId);
+      const baseline = loadTabBaseline(cfg.googleSheetId);
       const { mergedRows } = mergeTwoTabRows(
         productsRef.current,
         pulled.rows,
-        pulled.perProductRows
+        pulled.perProductRows,
+        baseline
       );
       await applyPulledRows(mergedRows, false, 'public Google Sheet');
     } catch (err) {

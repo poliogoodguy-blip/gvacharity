@@ -940,7 +940,7 @@ function findTabs_(ss) {
 function detectCols_(vals) {
   var hRow = 0, nameC = 1, catC = 0, origC = 2, priceC = 3, stockC = -1, soldC = 4, leftC = -1, profC = -1, revC = -1;
   for (var r = 0; r < Math.min(10, vals.length); r++) {
-    var row = vals[r].map(function(v){ return String(v || '').trim().toLowerCase(); });
+    var row = vals[r].map(function(v){ return String(v === null || v === undefined ? '' : v).trim().toLowerCase(); });
     var fn = row.findIndex(function(c){ return c.indexOf('product') >= 0 || c === 'item' || c === 'name'; });
     var hasCol = row.some(function(c){ return c.indexOf('price') >= 0 || c.indexOf('stock') >= 0 || c.indexOf('order') >= 0; });
     if (fn >= 0 && hasCol) {
@@ -968,7 +968,7 @@ function detectCols_(vals) {
   var totalOrdersLC = soldC, accumProfitLC = soldC, accumRevLC = soldC, tipsLC = soldC;
   for (var r2 = hRow + 1; r2 < vals.length; r2++) {
     for (var c2 = 0; c2 < vals[r2].length; c2++) {
-      var t = String(vals[r2][c2] || '').trim().toLowerCase();
+      var t = String(vals[r2][c2] === null || vals[r2][c2] === undefined ? '' : vals[r2][c2]).trim().toLowerCase();
       if (!t) continue;
       if (t.indexOf('total order') === 0 || t.indexOf('total sale') === 0) { totalOrdersRow = r2; totalOrdersLC = c2; }
       else if (t.indexOf('accumulated profit') === 0 || t.indexOf('total profit') === 0) { accumProfitRow = r2; accumProfitLC = c2; }
@@ -987,7 +987,7 @@ function colLet_(idx) {
 
 function cleanNum_(v) {
   if (typeof v === 'number') return v;
-  var s = String(v || '').replace(/[៛$,\\s%]/g, '').trim();
+  var s = String(v === null || v === undefined ? '' : v).replace(/[៛$,\\s%]/g, '').trim();
   if (!s) return null;
   var n = Number(s);
   return isNaN(n) ? null : n;
@@ -1037,6 +1037,11 @@ function findFormulaAfter_(rowForms, minCol) {
   return '';
 }
 
+function isSummaryText_(txt) {
+  var t = String(txt || '').trim().toLowerCase();
+  return !t ? false : (t.indexOf('total order') >= 0 || t.indexOf('total sale') >= 0 || t.indexOf('total profit') >= 0 || t.indexOf('accumulated profit') >= 0 || t.indexOf('accumulated revenue') >= 0 || t.indexOf('total revenue') >= 0 || t === 'tip' || t === 'tips' || t === 'totals');
+}
+
 function extractSheetRows_(sheet) {
   if (!sheet) return { rows: [], accumRev: null };
   var maxR = Math.min(Math.max(sheet.getLastRow(), 1), 100);
@@ -1056,7 +1061,7 @@ function extractSheetRows_(sheet) {
       continue;
     }
     if (m.tipsRow === r || joined.indexOf('total order') >= 0 || joined.indexOf('total sale') >= 0 || joined.indexOf('total profit') >= 0 || joined.indexOf('accumulated profit') >= 0) continue;
-    var nm = String(row[m.nameC] || '').trim();
+    var nm = String(row[m.nameC] === null || row[m.nameC] === undefined ? '' : row[m.nameC]).trim();
     var nmLow = nm.toLowerCase();
     if (nmLow === 'tip' || nmLow === 'tips' || nmLow === 'totals') continue;
     var rawCat = m.catC >= 0 ? String(row[m.catC] || '').trim() : '';
@@ -1078,13 +1083,140 @@ function extractSheetRows_(sheet) {
   return { rows: rows, accumRev: accumRev };
 }
 
+function setCellIfDiff_(sheet, r1, c1, val) {
+  var rng = sheet.getRange(r1, c1);
+  if (rng.getValue() !== val) rng.setValue(val);
+}
+
+function onEdit(e) {
+  if (!e || !e.range) return;
+  var src = e.range.getSheet();
+  var ss = e.source || SpreadsheetApp.getActiveSpreadsheet();
+  var tabs = findTabs_(ss);
+  if (!tabs.perProductSheet || !tabs.allSheet) return;
+  var isSrcPP = src.getSheetId() === tabs.perProductSheet.getSheetId();
+  var isSrcAll = src.getSheetId() === tabs.allSheet.getSheetId();
+  if (!isSrcPP && !isSrcAll) return;
+
+  var dst = isSrcPP ? tabs.allSheet : tabs.perProductSheet;
+  var srcMaxR = Math.min(Math.max(src.getLastRow(), e.range.getLastRow(), 30), 100);
+  var srcMaxC = Math.min(Math.max(src.getLastColumn(), 8), 11);
+  var srcVals = src.getRange(1, 1, srcMaxR, srcMaxC).getValues();
+  var sm = detectCols_(srcVals);
+  var srcStop = Math.min(sm.totalOrdersRow >= 0 ? sm.totalOrdersRow : 999, sm.accumProfitRow >= 0 ? sm.accumProfitRow : 999, sm.accumRevRow >= 0 ? sm.accumRevRow : 999, sm.tipsRow >= 0 ? sm.tipsRow : 999);
+
+  var dstMaxR = Math.min(Math.max(dst.getLastRow(), 30), 100);
+  var dstMaxC = Math.min(Math.max(dst.getLastColumn(), 8), 11);
+  var dstRng = dst.getRange(1, 1, dstMaxR, dstMaxC);
+  var dstVals = dstRng.getValues();
+  var dstForms = dstRng.getFormulas();
+  var dm = detectCols_(dstVals);
+  var dstStop = Math.min(dm.totalOrdersRow >= 0 ? dm.totalOrdersRow : 999, dm.accumProfitRow >= 0 ? dm.accumProfitRow : 999, dm.accumRevRow >= 0 ? dm.accumRevRow : 999, dm.tipsRow >= 0 ? dm.tipsRow : 999);
+
+  var rStart = e.range.getRow();
+  var rEnd = Math.min(e.range.getLastRow(), rStart + 25);
+  var isSingleCell = e.range.getNumRows() === 1 && e.range.getNumColumns() === 1;
+  var editedCol0 = e.range.getColumn() - 1;
+  var oldNm = (isSingleCell && editedCol0 === sm.nameC && e.oldValue !== undefined) ? String(e.oldValue).trim() : '';
+
+  for (var r1 = rStart; r1 <= rEnd; r1++) {
+    var r0 = r1 - 1;
+    if (r0 <= sm.hRow || r0 >= srcStop) continue;
+    var row = srcVals[r0] || [];
+    var rowJoined = row.join(' ').toLowerCase();
+    if (isSummaryText_(rowJoined)) continue;
+
+    var nm = String(row[sm.nameC] === null || row[sm.nameC] === undefined ? '' : row[sm.nameC]).trim();
+    var searchKey = (oldNm && r1 === rStart) ? oldNm.toLowerCase() : nm.toLowerCase();
+    if (!searchKey && !nm) continue;
+
+    var dstIdx = -1;
+    var firstBlankIdx = -1;
+    var dstLimit = dstStop < 999 ? dstStop : dstVals.length;
+    for (var dr = dm.hRow + 1; dr < dstLimit; dr++) {
+      var dRow = dstVals[dr] || [];
+      if (isSummaryText_(dRow.join(' ').toLowerCase())) break;
+      var dNm = String(dRow[dm.nameC] === null || dRow[dm.nameC] === undefined ? '' : dRow[dm.nameC]).trim();
+      if (!dNm && firstBlankIdx < 0) firstBlankIdx = dr;
+      if (searchKey && dNm.toLowerCase() === searchKey) { dstIdx = dr; break; }
+    }
+
+    if (dstIdx < 0 && nm) {
+      if (firstBlankIdx >= 0) {
+        dstIdx = firstBlankIdx;
+      } else if (dstStop < 999) {
+        dst.insertRowsBefore(dstStop + 1, 1);
+        dstIdx = dstStop;
+        dstStop += 1;
+      } else {
+        dstIdx = Math.max(dm.hRow + 1, dst.getLastRow());
+      }
+    }
+    if (dstIdx < 0) continue;
+
+    var dr1 = dstIdx + 1;
+    var dFormRow = dstForms[dstIdx] || [];
+    if (!nm && oldNm) {
+      if (dm.catC >= 0) setCellIfDiff_(dst, dr1, dm.catC + 1, '');
+      setCellIfDiff_(dst, dr1, dm.nameC + 1, '');
+      setCellIfDiff_(dst, dr1, dm.origC + 1, '');
+      setCellIfDiff_(dst, dr1, dm.priceC + 1, '');
+      setCellIfDiff_(dst, dr1, dm.soldC + 1, '');
+      if (isSrcPP && dm.stockC >= 0) setCellIfDiff_(dst, dr1, dm.stockC + 1, '');
+      continue;
+    }
+
+    var syncAllFields = !isSingleCell || editedCol0 === sm.nameC || firstBlankIdx === dstIdx;
+    if ((syncAllFields || editedCol0 === sm.catC) && sm.catC >= 0 && dm.catC >= 0) {
+      var rawCat = String(row[sm.catC] || '').trim();
+      if (rawCat) setCellIfDiff_(dst, dr1, dm.catC + 1, normCat_(rawCat) || rawCat);
+    }
+    if (syncAllFields || editedCol0 === sm.nameC) {
+      setCellIfDiff_(dst, dr1, dm.nameC + 1, nm);
+    }
+    if (syncAllFields || editedCol0 === sm.origC) {
+      var oVal = cleanNum_(row[sm.origC]);
+      if (oVal !== null) setCellIfDiff_(dst, dr1, dm.origC + 1, Math.max(0, Math.round(oVal)));
+    }
+    if (syncAllFields || editedCol0 === sm.priceC) {
+      var pVal = cleanNum_(row[sm.priceC]);
+      if (pVal !== null) setCellIfDiff_(dst, dr1, dm.priceC + 1, Math.max(0, Math.round(pVal)));
+    }
+    if (syncAllFields || editedCol0 === sm.soldC) {
+      var slVal = cleanNum_(row[sm.soldC]);
+      if (slVal !== null) setCellIfDiff_(dst, dr1, dm.soldC + 1, Math.max(0, Math.round(slVal)));
+    }
+
+    var dnL = colLet_(dm.nameC), doL = colLet_(dm.origC), dpL = colLet_(dm.priceC), dslL = colLet_(dm.soldC);
+    if (isSrcPP) {
+      var dStIdx = dm.stockC >= 0 ? dm.stockC : dm.priceC + 1;
+      var dLIdx = dm.leftC >= 0 ? dm.leftC : dm.soldC + 1;
+      var dPrIdx = dm.profC >= 0 ? dm.profC : dLIdx + 1;
+      var dStL = colLet_(dStIdx);
+      var existingStock = dstVals[dstIdx] ? cleanNum_(dstVals[dstIdx][dStIdx]) : null;
+      if (existingStock === null) setCellIfDiff_(dst, dr1, dStIdx + 1, 0);
+      if (!String(dFormRow[dLIdx] || '').trim()) {
+        dst.getRange(dr1, dLIdx + 1).setFormula('=IF(' + dnL + dr1 + '="","",' + dStL + dr1 + '-' + dslL + dr1 + ')');
+      }
+      if (!String(dFormRow[dPrIdx] || '').trim()) {
+        dst.getRange(dr1, dPrIdx + 1).setFormula('=IF(' + dnL + dr1 + '="","",(' + dpL + dr1 + '-' + doL + dr1 + ')*' + dslL + dr1 + ')');
+      }
+    } else {
+      var dRvIdx = dm.revC >= 0 ? dm.revC : dm.soldC + 1;
+      if (!String(dFormRow[dRvIdx] || '').trim()) {
+        dst.getRange(dr1, dRvIdx + 1).setFormula('=IF(' + dnL + dr1 + '="","",' + dpL + dr1 + '*' + dslL + dr1 + ')');
+      }
+    }
+  }
+}
+
 function doGet() {
   var tabs = findTabs_(SpreadsheetApp.getActiveSpreadsheet());
   var allRes = extractSheetRows_(tabs.allSheet);
   var ppRes = extractSheetRows_(tabs.perProductSheet);
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
-    scriptVersion: 2,
+    scriptVersion: 3,
     tabName: tabs.allSheet.getName(),
     perProductTabName: tabs.perProductSheet ? tabs.perProductSheet.getName() : '',
     rows: allRes.rows,
@@ -1114,6 +1246,17 @@ function doPost(e) {
     var pStart = pm.hRow + 1;
     var pStop = Math.min(pm.totalOrdersRow >= 0 ? pm.totalOrdersRow : 999, pm.accumProfitRow >= 0 ? pm.accumProfitRow : 999, pm.accumRevRow >= 0 ? pm.accumRevRow : 999, pm.tipsRow >= 0 ? pm.tipsRow : 999);
     var pCap = pStop < 999 ? Math.max(0, pStop - pStart) : Math.max(items.length, 25);
+    if (pStop < 999 && items.length > pCap) {
+      pp.insertRowsBefore(pStop + 1, items.length - pCap);
+      ppMaxR = Math.min(Math.max(pp.getLastRow(), items.length + 6, 30), 100);
+      ppRng = pp.getRange(1, 1, ppMaxR, ppMaxC);
+      ppVals = ppRng.getValues();
+      ppForms = ppRng.getFormulas();
+      pm = detectCols_(ppVals);
+      pStart = pm.hRow + 1;
+      pStop = Math.min(pm.totalOrdersRow >= 0 ? pm.totalOrdersRow : 999, pm.accumProfitRow >= 0 ? pm.accumProfitRow : 999, pm.accumRevRow >= 0 ? pm.accumRevRow : 999, pm.tipsRow >= 0 ? pm.tipsRow : 999);
+      pCap = Math.max(0, pStop - pStart);
+    }
     var pnL = colLet_(pm.nameC), ppL = colLet_(pm.priceC), pslL = colLet_(pm.soldC);
     var prvC = pm.revC >= 0 ? pm.revC : pm.soldC + 1;
     ppRevColLet = colLet_(prvC);
@@ -1151,6 +1294,17 @@ function doPost(e) {
   var startR = m.hRow + 1;
   var stopR = Math.min(m.totalOrdersRow >= 0 ? m.totalOrdersRow : 999, m.accumProfitRow >= 0 ? m.accumProfitRow : 999, m.accumRevRow >= 0 ? m.accumRevRow : 999, m.tipsRow >= 0 ? m.tipsRow : 999);
   var cap = stopR < 999 ? Math.max(0, stopR - startR) : Math.max(items.length, 22);
+  if (stopR < 999 && items.length > cap) {
+    sheet.insertRowsBefore(stopR + 1, items.length - cap);
+    maxR = Math.min(Math.max(sheet.getLastRow(), items.length + 10), 100);
+    rng = sheet.getRange(1, 1, maxR, maxC);
+    vals = rng.getValues();
+    forms = rng.getFormulas();
+    m = detectCols_(vals);
+    startR = m.hRow + 1;
+    stopR = Math.min(m.totalOrdersRow >= 0 ? m.totalOrdersRow : 999, m.accumProfitRow >= 0 ? m.accumProfitRow : 999, m.accumRevRow >= 0 ? m.accumRevRow : 999, m.tipsRow >= 0 ? m.tipsRow : 999);
+    cap = Math.max(0, stopR - startR);
+  }
   var stIdx = m.stockC >= 0 ? m.stockC : m.priceC + 1;
   var lIdx = m.leftC >= 0 ? m.leftC : m.soldC + 1;
   var prIdx = m.profC >= 0 ? m.profC : lIdx + 1;
@@ -1186,7 +1340,8 @@ function doPost(e) {
     if (srIdx < 0) continue;
     var sRow = vals[srIdx] || [];
     for (var sc = slColIdx + 1; sc < sRow.length; sc++) {
-      var cellTxt = String(sRow[sc] || '').trim();
+      var rawSc = sRow[sc];
+      var cellTxt = rawSc === null || rawSc === undefined ? '' : String(rawSc).trim();
       if (cellTxt && (cellTxt.indexOf('=') === 0 || /^[-៛$\\d,.\\s]+$/.test(cellTxt))) { sharedValC = sc; break; }
     }
     if (sharedValC >= 0) break;
@@ -1216,7 +1371,8 @@ function doPost(e) {
   if (m.tipsRow >= 0) {
     sheet.getRange(m.tipsRow + 1, pickTargetC(m.tipsLC) + 1).setValue(tipKHR);
   }
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, scriptVersion: 2, tabName: sheet.getName(), written: Math.min(items.length, cap) })).setMimeType(ContentService.MimeType.JSON);
+  SpreadsheetApp.flush();
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, scriptVersion: 3, tabName: sheet.getName(), written: Math.min(items.length, cap) })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
 export async function pushToBridge(
@@ -1433,14 +1589,95 @@ export async function createGvaSpreadsheet(
   return { spreadsheetId, spreadsheetUrl, tabName: DEFAULT_TAB_NAME };
 }
 
+export interface TabBaselineEntry {
+  category: PosCategory | null;
+  originalPriceKHR: number | null;
+  priceKHR: number;
+  soldQty: number;
+}
+
+const BASELINE_STORAGE_PREFIX = 'gva_sheets_tab_baseline_v1:';
+
+export function loadTabBaseline(sheetId?: string): Map<string, TabBaselineEntry> {
+  const map = new Map<string, TabBaselineEntry>();
+  if (typeof window === 'undefined') return map;
+  try {
+    const raw = window.localStorage.getItem(
+      `${BASELINE_STORAGE_PREFIX}${sheetId || 'default'}`
+    );
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, TabBaselineEntry>;
+    Object.entries(parsed).forEach(([k, v]) => {
+      if (v && typeof v.priceKHR === 'number' && typeof v.soldQty === 'number') {
+        map.set(k, v);
+      }
+    });
+  } catch {
+    // ignore corrupted localStorage
+  }
+  return map;
+}
+
+export function saveTabBaseline(rows: SheetRowProduct[], sheetId?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const obj: Record<string, TabBaselineEntry> = {};
+    rows.forEach((r) => {
+      const key = r.name.trim().toLowerCase();
+      if (!key) return;
+      obj[key] = {
+        category: r.category ?? null,
+        originalPriceKHR: r.originalPriceKHR,
+        priceKHR: Math.round(r.priceKHR),
+        soldQty: Math.round(r.soldQty),
+      };
+    });
+    window.localStorage.setItem(
+      `${BASELINE_STORAGE_PREFIX}${sheetId || 'default'}`,
+      JSON.stringify(obj)
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function saveTabBaselineFromProducts(
+  products: PosProduct[],
+  sheetId?: string
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const obj: Record<string, TabBaselineEntry> = {};
+    products.forEach((p) => {
+      const key = p.name.trim().toLowerCase();
+      if (!key) return;
+      const econ = getUnitEconomics(p);
+      obj[key] = {
+        category: p.category,
+        originalPriceKHR: Math.round(econ.unitCostKHR),
+        priceKHR: Math.round(p.priceKHR),
+        soldQty: Math.round(p.soldQty),
+      };
+    });
+    window.localStorage.setItem(
+      `${BASELINE_STORAGE_PREFIX}${sheetId || 'default'}`,
+      JSON.stringify(obj)
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
 /**
- * Reconciles rows from BOTH "All" (primary, includes Total Stock) and "Per Product"
- * (secondary, can contribute edits or new products).
+ * Reconciles rows from BOTH "All" (includes Total Stock) and "Per Product"
+ * using a last-synced baseline so changes from either tab or the website NEVER
+ * get reverted back to whichever tab is lagging behind.
  */
 export function mergeTwoTabRows(
   currentProducts: PosProduct[],
   allRows: SheetRowProduct[],
-  perProductRows?: SheetRowProduct[]
+  perProductRows?: SheetRowProduct[],
+  baseline?: Map<string, TabBaselineEntry>
 ): { mergedRows: SheetRowProduct[]; tabsDiffer: boolean } {
   if (!perProductRows || perProductRows.length === 0) {
     return {
@@ -1467,6 +1704,7 @@ export function mergeTwoTabRows(
       return ar;
     }
 
+    const base = baseline?.get(key);
     const pos = posByName.get(key);
     const posOrig = pos ? Math.round(getUnitEconomics(pos).unitCostKHR) : null;
     const posPrice = pos ? Math.round(pos.priceKHR) : null;
@@ -1480,22 +1718,65 @@ export function mergeTwoTabRows(
       tabsDiffer = true;
     }
 
-    const nextOrig =
-      !sameOrig && posOrig !== null && ar.originalPriceKHR === posOrig && pp.originalPriceKHR !== null
-        ? pp.originalPriceKHR
-        : ar.originalPriceKHR;
-    const nextPrice =
-      !samePrice && posPrice !== null && ar.priceKHR === posPrice
-        ? pp.priceKHR
-        : ar.priceKHR;
-    const nextSold =
-      !sameSold && posSold !== null && ar.soldQty === posSold
-        ? pp.soldQty
-        : ar.soldQty;
-    const nextCat =
-      !sameCat && pos && ar.category === pos.category && pp.category
-        ? pp.category
-        : ar.category ?? pp.category;
+    let nextOrig = ar.originalPriceKHR;
+    if (!sameOrig && pp.originalPriceKHR !== null) {
+      if (base && base.originalPriceKHR !== null) {
+        const arMoved = ar.originalPriceKHR !== base.originalPriceKHR;
+        const ppMoved = pp.originalPriceKHR !== base.originalPriceKHR;
+        if (ppMoved && !arMoved) nextOrig = pp.originalPriceKHR;
+        else if (arMoved && !ppMoved) nextOrig = ar.originalPriceKHR;
+        else if (posOrig !== null && posOrig !== base.originalPriceKHR && posOrig === pp.originalPriceKHR) {
+          nextOrig = pp.originalPriceKHR;
+        }
+      } else if (posOrig !== null && ar.originalPriceKHR === posOrig) {
+        nextOrig = pp.originalPriceKHR;
+      }
+    }
+
+    let nextPrice = ar.priceKHR;
+    if (!samePrice) {
+      if (base) {
+        const arMoved = ar.priceKHR !== base.priceKHR;
+        const ppMoved = pp.priceKHR !== base.priceKHR;
+        if (ppMoved && !arMoved) nextPrice = pp.priceKHR;
+        else if (arMoved && !ppMoved) nextPrice = ar.priceKHR;
+        else if (posPrice !== null && posPrice !== base.priceKHR && posPrice === pp.priceKHR) {
+          nextPrice = pp.priceKHR;
+        }
+      } else if (posPrice !== null && ar.priceKHR === posPrice) {
+        nextPrice = pp.priceKHR;
+      }
+    }
+
+    let nextSold = ar.soldQty;
+    if (!sameSold) {
+      if (base) {
+        const arMoved = ar.soldQty !== base.soldQty;
+        const ppMoved = pp.soldQty !== base.soldQty;
+        if (ppMoved && !arMoved) nextSold = pp.soldQty;
+        else if (arMoved && !ppMoved) nextSold = ar.soldQty;
+        else if (posSold !== null && posSold !== base.soldQty && posSold === pp.soldQty) {
+          nextSold = pp.soldQty;
+        }
+      } else if (posSold !== null && ar.soldQty === posSold) {
+        nextSold = pp.soldQty;
+      }
+    }
+
+    let nextCat = ar.category ?? pp.category;
+    if (!sameCat) {
+      if (base && base.category) {
+        const arMoved = (ar.category ?? null) !== base.category;
+        const ppMoved = (pp.category ?? null) !== base.category;
+        if (ppMoved && !arMoved && pp.category) nextCat = pp.category;
+        else if (arMoved && !ppMoved && ar.category) nextCat = ar.category;
+        else if (pos && pos.category !== base.category && pos.category === pp.category) {
+          nextCat = pp.category;
+        }
+      } else if (pos && ar.category === pos.category && pp.category) {
+        nextCat = pp.category;
+      }
+    }
 
     return {
       ...ar,

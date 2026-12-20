@@ -446,6 +446,11 @@ export const GoogleSheetsPanel: React.FC<GoogleSheetsPanelProps> = ({
               {copiedScript ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copiedScript ? 'Copied Updated Script!' : 'Copy Updated Script'}</span>
             </button>
+            <p className="w-full text-[11px] text-[#94A3B8]">
+              When updating the script: paste into <strong>Apps Script</strong>, then click{' '}
+              <strong>Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy</strong>{' '}
+              so both <strong>Per Product</strong> &amp; <strong>All</strong> tabs sync live.
+            </p>
           </div>
         )}
       </div>
