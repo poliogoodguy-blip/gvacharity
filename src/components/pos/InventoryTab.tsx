@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import {
   CATEGORY_LABELS,
@@ -14,7 +14,6 @@ import {
   PosProduct,
 } from '../../types/pos';
 import { ProductVisual } from './ProductVisual';
-import { RepeatButton } from './RepeatButton';
 
 interface InventoryTabProps {
   products: PosProduct[];
@@ -239,23 +238,20 @@ const StockCard: React.FC<StockCardProps> = ({
   isSelected,
   isGeneratingArt = false,
   onToggleSelect,
-  onQuickStockDelta,
   onSetStock,
   onSaveProduct,
   onGenerateArt,
   onDeleteProduct,
 }) => {
   const [stockDraft, setStockDraft] = useState(String(item.totalStock));
-  const [pendingDelta, setPendingDelta] = useState(0);
-  const pendingDeltaRef = useRef(0);
   const econ = getUnitEconomics(item);
   const [nameDraft, setNameDraft] = useState(item.name);
   const [origDraft, setOrigDraft] = useState(String(Math.round(econ.unitCostKHR)));
   const [priceDraft, setPriceDraft] = useState(String(item.priceKHR));
 
   useEffect(() => {
-    setStockDraft(String(Math.max(0, item.totalStock + pendingDelta)));
-  }, [item.totalStock, pendingDelta]);
+    setStockDraft(String(Math.max(0, item.totalStock)));
+  }, [item.totalStock]);
 
   useEffect(() => {
     const latestEcon = getUnitEconomics(item);
@@ -286,26 +282,6 @@ const StockCard: React.FC<StockCardProps> = ({
         fixedProfitKHR: null,
         profitPct: nextPct,
       });
-    }
-  };
-
-  const applyStockStep = (delta: number) => {
-    const nextTotal = Math.max(
-      0,
-      Math.min(100000, item.totalStock + pendingDeltaRef.current + delta)
-    );
-    const actualDelta = nextTotal - item.totalStock;
-    if (actualDelta === pendingDeltaRef.current) return;
-    pendingDeltaRef.current = actualDelta;
-    setPendingDelta(actualDelta);
-  };
-
-  const flushStockDelta = () => {
-    const delta = pendingDeltaRef.current;
-    if (delta !== 0) {
-      pendingDeltaRef.current = 0;
-      setPendingDelta(0);
-      onQuickStockDelta(delta);
     }
   };
 
@@ -533,32 +509,6 @@ const StockCard: React.FC<StockCardProps> = ({
               className="font-mono-tabular w-full rounded-xl border border-[#263B63] bg-[#0B1324] px-2.5 py-1.5 text-center text-sm font-bold text-[#F1F5F9] focus:border-[#38BDF8] focus:outline-none"
             />
           </label>
-        </div>
-
-        <div className="grid grid-cols-6 gap-1.5">
-          {[-10, -5, -1].map((delta) => (
-            <RepeatButton
-              key={delta}
-              disabled={numericStock <= 0}
-              onStep={() => applyStockStep(delta)}
-              onRelease={flushStockDelta}
-              aria-label={`Hold or tap to change stock by ${delta} for ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#FB7185]/14 font-mono-tabular text-xs font-bold text-[#FB7185] transition-colors hover:bg-[#FB7185] hover:text-[#0B1324] active:scale-95 disabled:opacity-35"
-            >
-              {delta}
-            </RepeatButton>
-          ))}
-          {[1, 5, 10].map((delta) => (
-            <RepeatButton
-              key={delta}
-              onStep={() => applyStockStep(delta)}
-              onRelease={flushStockDelta}
-              aria-label={`Hold or tap to change stock by +${delta} for ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#34D399]/16 font-mono-tabular text-xs font-bold text-[#34D399] transition-colors hover:bg-[#34D399] hover:text-[#0B1324] active:scale-95"
-            >
-              +{delta}
-            </RepeatButton>
-          ))}
         </div>
       </div>
     </div>

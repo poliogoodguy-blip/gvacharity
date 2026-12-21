@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Check, Minus, Plus, StickyNote, Trash2, X } from 'lucide-react';
 import {
   CATEGORY_LABELS,
@@ -15,7 +16,6 @@ import {
   ShiftNote,
 } from '../../types/pos';
 import { ProductVisual } from './ProductVisual';
-import { RepeatButton } from './RepeatButton';
 
 interface SalesTabProps {
   products: PosProduct[];
@@ -73,6 +73,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
   const [tipDraft, setTipDraft] = useState(tipKHR > 0 ? String(tipKHR) : '');
   const [showNotes, setShowNotes] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
+  const [activePopupId, setActivePopupId] = useState<string | null>(null);
 
   useEffect(() => {
     setExpenseDraft(extraExpensesKHR > 0 ? String(extraExpensesKHR) : '');
@@ -81,6 +82,28 @@ export const SalesTab: React.FC<SalesTabProps> = ({
   useEffect(() => {
     setTipDraft(tipKHR > 0 ? String(tipKHR) : '');
   }, [tipKHR]);
+
+  useEffect(() => {
+    if (editMode) setActivePopupId(null);
+  }, [editMode]);
+
+  useEffect(() => {
+    if (!activePopupId) return;
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-sales-popup-card]')) return;
+      setActivePopupId(null);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActivePopupId(null);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [activePopupId]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -321,7 +344,12 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               displayCurrency={displayCurrency}
               editMode={editMode}
               isSelected={selectedIds.has(item.id)}
+              isPopupOpen={activePopupId === item.id}
               isGeneratingArt={generatingArtId === item.id}
+              onOpenPopup={() => setActivePopupId(item.id)}
+              onClosePopup={() =>
+                setActivePopupId((prev) => (prev === item.id ? null : prev))
+              }
               onToggleSelect={() => onToggleSelect(item.id)}
               onSoldDelta={(delta) => onSoldDelta(item, delta)}
               onSaveProduct={onSaveProduct}
@@ -425,7 +453,10 @@ interface SalesCardProps {
   displayCurrency: DisplayCurrency;
   editMode: boolean;
   isSelected: boolean;
+  isPopupOpen: boolean;
   isGeneratingArt?: boolean;
+  onOpenPopup: () => void;
+  onClosePopup: () => void;
   onToggleSelect: () => void;
   onSoldDelta: (delta: number) => void;
   onSaveProduct: (product: PosProduct) => void;
@@ -433,13 +464,18 @@ interface SalesCardProps {
   onDeleteProduct: () => void;
 }
 
+const HOLD_DELAY_MS = 380;
+
 const SalesCard: React.FC<SalesCardProps> = ({
   item,
   exchangeRate,
   displayCurrency,
   editMode,
   isSelected,
+  isPopupOpen,
   isGeneratingArt = false,
+  onOpenPopup,
+  onClosePopup,
   onToggleSelect,
   onSoldDelta,
   onSaveProduct,
@@ -450,8 +486,10 @@ const SalesCard: React.FC<SalesCardProps> = ({
   const [nameDraft, setNameDraft] = useState(item.name);
   const [origDraft, setOrigDraft] = useState(String(Math.round(econ.unitCostKHR)));
   const [priceDraft, setPriceDraft] = useState(String(item.priceKHR));
-  const [pendingSold, setPendingSold] = useState(0);
-  const pendingSoldRef = useRef(0);
+  const [isHolding, setIsHolding] = useState(false);
+
+  const holdTimerRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const latestEcon = getUnitEconomics(item);
@@ -460,24 +498,46 @@ const SalesCard: React.FC<SalesCardProps> = ({
     setPriceDraft(String(item.priceKHR));
   }, [item.name, item.priceKHR, item.costKHR, item.fixedProfitKHR, item.profitPct]);
 
-  const applySoldStep = (delta: number) => {
-    const nextSold = Math.max(0, item.soldQty + pendingSoldRef.current + delta);
-    const actualDelta = nextSold - item.soldQty;
-    if (actualDelta === pendingSoldRef.current) return;
-    pendingSoldRef.current = actualDelta;
-    setPendingSold(actualDelta);
+  const cancelHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    pointerStartRef.current = null;
+    setIsHolding(false);
   };
 
-  const flushSoldDelta = () => {
-    const delta = pendingSoldRef.current;
-    if (delta !== 0) {
-      pendingSoldRef.current = 0;
-      setPendingSold(0);
-      onSoldDelta(delta);
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleHoldStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editMode || isPopupOpen || e.button !== 0) return;
+    cancelHold();
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsHolding(true);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      pointerStartRef.current = null;
+      setIsHolding(false);
+      onOpenPopup();
+    }, HOLD_DELAY_MS);
+  };
+
+  const handleHoldMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointerStartRef.current) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 10 || dy > 10) {
+      cancelHold();
     }
   };
 
-  const displayedSold = Math.max(0, item.soldQty + pendingSold);
+  const displayedSold = Math.max(0, item.soldQty);
   const currentStock = item.totalStock - displayedSold;
   const pricePair = formatMoneyPair(item.priceKHR, exchangeRate, displayCurrency);
   const isOut = currentStock <= 0;
@@ -485,9 +545,14 @@ const SalesCard: React.FC<SalesCardProps> = ({
 
   return (
     <div
-      className={`flex flex-col overflow-hidden rounded-2xl border bg-[#13203A] p-2.5 transition-colors sm:p-3 ${
+      data-sales-popup-card={isPopupOpen ? 'true' : undefined}
+      className={`relative flex flex-col overflow-hidden rounded-2xl border bg-[#13203A] p-2.5 transition-transform duration-150 sm:p-3 ${
         editMode && isSelected
           ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
+          : isPopupOpen
+          ? 'border-[#38BDF8]/70'
+          : isHolding
+          ? 'scale-[0.98] border-[#38BDF8]/50'
           : 'border-[#263B63]'
       }`}
     >
@@ -516,7 +581,7 @@ const SalesCard: React.FC<SalesCardProps> = ({
         </div>
       )}
 
-      {/* Tappable Product Image -> Instantly logs +1 Sale in normal mode! */}
+      {/* Product Image + Press-and-Hold Zone */}
       {editMode ? (
         <div className="relative block w-full overflow-hidden rounded-xl text-left">
           <ProductVisual
@@ -540,42 +605,64 @@ const SalesCard: React.FC<SalesCardProps> = ({
           </span>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => onSoldDelta(1)}
-          aria-label={`Tap to sell 1 ${item.name}`}
-          className="relative block w-full cursor-pointer overflow-hidden rounded-xl text-left active:opacity-90"
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Hold ${item.name} to adjust orders`}
+          onPointerDown={handleHoldStart}
+          onPointerMove={handleHoldMove}
+          onPointerUp={cancelHold}
+          onPointerCancel={cancelHold}
+          onPointerLeave={cancelHold}
+          onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              if (isPopupOpen) onClosePopup();
+              else onOpenPopup();
+            }
+          }}
+          className="relative flex flex-1 cursor-pointer select-none flex-col outline-none [-webkit-touch-callout:none]"
         >
-          <ProductVisual
-            product={item}
-            aspectClass="aspect-[4/3]"
-            editMode={false}
-          />
+          <div className="relative block w-full overflow-hidden rounded-xl text-left">
+            <ProductVisual
+              product={item}
+              aspectClass="aspect-[4/3]"
+              editMode={false}
+            />
 
-          <span
-            className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold ${
-              isOut
-                ? 'bg-[#FB7185] text-[#0B1324]'
-                : isLow
-                ? 'bg-[#FBBF24] text-[#0B1324]'
-                : 'bg-[#0B1324]/90 text-[#34D399]'
-            }`}
-          >
-            {currentStock <= 0 ? 'Out' : `${currentStock} left`}
-          </span>
-
-          {displayedSold > 0 && (
-            <span className="font-mono-tabular pointer-events-none absolute bottom-2 left-2 rounded-lg bg-[#38BDF8] px-2 py-0.5 text-xs font-bold text-[#0B1324]">
-              {displayedSold} sold
+            <span
+              className={`font-mono-tabular pointer-events-none absolute top-2 right-2 rounded-lg px-2 py-0.5 text-xs font-bold ${
+                isOut
+                  ? 'bg-[#FB7185] text-[#0B1324]'
+                  : isLow
+                  ? 'bg-[#FBBF24] text-[#0B1324]'
+                  : 'bg-[#0B1324]/90 text-[#34D399]'
+              }`}
+            >
+              {currentStock <= 0 ? 'Out' : `${currentStock} left`}
             </span>
-          )}
-        </button>
-      )}
 
-      {/* Small product name + price under the image (or inline edit fields!) */}
-      {!editMode ? (
-        <>
-          <div className="mt-2 text-center">
+            {displayedSold > 0 && (
+              <span className="font-mono-tabular pointer-events-none absolute bottom-2 left-2 rounded-lg bg-[#38BDF8] px-2 py-0.5 text-xs font-bold text-[#0B1324]">
+                {displayedSold} sold
+              </span>
+            )}
+
+            {/* Smooth progress bar while holding so the gesture feels crisp */}
+            {isHolding && (
+              <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-1 overflow-hidden bg-[#0B1324]/50">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: HOLD_DELAY_MS / 1000, ease: 'linear' }}
+                  className="h-full origin-left bg-[#38BDF8]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="mt-2 pb-1 text-center">
             <h3 className="truncate text-sm font-semibold text-[#F1F5F9]">
               {item.name}
             </h3>
@@ -587,36 +674,73 @@ const SalesCard: React.FC<SalesCardProps> = ({
               {formatUSD(item.priceKHR / exchangeRate)}
             </p>
           </div>
+        </div>
+      )}
 
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-            <RepeatButton
-              disabled={displayedSold <= 0}
-              onStep={() => applySoldStep(-1)}
-              onRelease={flushSoldDelta}
-              aria-label={`Hold or tap to remove 1 sold ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#1B2C4D] text-[#F1F5F9] active:bg-[#263B63] disabled:opacity-35"
+      {/* Smooth Pop-up Overlay for -1 / +1 triggered only by press-and-hold */}
+      <AnimatePresence>
+        {!editMode && isPopupOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={onClosePopup}
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-2xl bg-[#0B1324]/88 p-3 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.86, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 6 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex w-full flex-col items-center gap-2.5"
             >
-              <Minus className="h-4 w-4" />
-            </RepeatButton>
-            <RepeatButton
-              onStep={() => applySoldStep(1)}
-              onRelease={flushSoldDelta}
-              aria-label={`Hold or tap to sell 1 ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#38BDF8] font-mono-tabular text-sm font-bold text-[#0B1324] active:bg-[#7DD3FC]"
-            >
-              +1
-            </RepeatButton>
-            <RepeatButton
-              onStep={() => applySoldStep(5)}
-              onRelease={flushSoldDelta}
-              aria-label={`Hold or tap to sell 5 ${item.name}`}
-              className="flex h-10 items-center justify-center rounded-xl bg-[#34D399]/18 font-mono-tabular text-xs font-bold text-[#34D399] active:bg-[#34D399] active:text-[#0B1324]"
-            >
-              +5
-            </RepeatButton>
-          </div>
-        </>
-      ) : (
+              <button
+                type="button"
+                onClick={onClosePopup}
+                aria-label={`Close ${item.name} actions`}
+                className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B2C4D] text-[#94A3B8] hover:text-[#F1F5F9]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+
+              <p className="max-w-[80%] truncate text-xs font-semibold text-[#F1F5F9]">
+                {item.name}
+              </p>
+
+              <p className="font-mono-tabular -mt-1.5 text-[11px] font-semibold text-[#38BDF8]">
+                {displayedSold} sold
+              </p>
+
+              <div className="flex w-full items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={displayedSold <= 0}
+                  onClick={() => onSoldDelta(-1)}
+                  aria-label={`Remove 1 sold ${item.name}`}
+                  className="flex h-12 flex-1 items-center justify-center gap-1 rounded-xl border border-[#263B63] bg-[#1B2C4D] font-mono-tabular text-sm font-bold text-[#F1F5F9] transition-transform hover:bg-[#263B63] active:scale-95 disabled:opacity-35"
+                >
+                  <Minus className="h-4 w-4" />
+                  <span>1</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSoldDelta(1)}
+                  aria-label={`Sell 1 ${item.name}`}
+                  className="flex h-12 flex-1 items-center justify-center gap-1 rounded-xl bg-[#38BDF8] font-mono-tabular text-sm font-bold text-[#0B1324] transition-transform hover:bg-[#7DD3FC] active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>1</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Inline edit fields in Pencil Mode */}
+      {editMode && (
         <div className="mt-2.5 space-y-1.5">
           <input
             type="text"

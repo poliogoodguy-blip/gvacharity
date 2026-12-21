@@ -221,6 +221,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
       remainingUnits: Math.max(0, totalStock - totalSold),
       expectedRevKHR,
       targetRevKHR,
+      actualProductRevKHR,
       actualRevKHR,
       revGapKHR,
       targetProfitPct,
@@ -574,7 +575,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left text-xs sm:text-sm">
+          <table className="w-full min-w-[780px] text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-[#263B63] text-xs font-medium text-[#94A3B8]">
                 <th className="px-4 py-3">Product Name</th>
@@ -583,6 +584,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                 <th className="px-3 py-3 text-right">Total Stock</th>
                 <th className="px-3 py-3 text-right">Order(s)</th>
                 <th className="px-3 py-3 text-right">Current Stock</th>
+                <th className="px-3 py-3 text-right">Total Revenue</th>
                 <th className="px-4 py-3 text-right">Profit</th>
               </tr>
             </thead>
@@ -590,6 +592,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
               {products.map((p) => {
                 const currentStock = p.totalStock - p.soldQty;
                 const econ = getUnitEconomics(p);
+                const totalRevKHR = p.soldQty * p.priceKHR;
                 const profitKHR = p.soldQty * econ.unitProfitKHR;
 
                 return (
@@ -632,6 +635,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                     >
                       {currentStock}
                     </td>
+                    <td className="font-mono-tabular px-3 py-2.5 text-right font-semibold text-[#38BDF8]">
+                      {formatKHR(totalRevKHR)}
+                    </td>
                     <td className="font-mono-tabular px-4 py-2.5 text-right font-semibold text-[#34D399]">
                       {formatKHR(profitKHR)}
                     </td>
@@ -662,6 +668,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                 </td>
                 <td className="font-mono-tabular px-3 py-3 text-right text-[#F1F5F9]">
                   {metrics.remainingUnits}
+                </td>
+                <td className="font-mono-tabular px-3 py-3 text-right text-[#38BDF8]">
+                  {formatKHR(metrics.actualProductRevKHR)}
                 </td>
                 <td className="font-mono-tabular px-4 py-3 text-right text-[#34D399]">
                   {formatKHR(metrics.actualNetProfitKHR)}
