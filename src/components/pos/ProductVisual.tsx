@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera } from 'lucide-react';
+import { Camera, ImagePlus, X } from 'lucide-react';
 import { compressProductPhoto } from '../../data/initialCatalog';
 import { PosCategory, PosProduct } from '../../types/pos';
+import { CameraCaptureModal } from './CameraCaptureModal';
 
 interface ProductVisualProps {
   product: Pick<PosProduct, 'id' | 'name' | 'category' | 'imageUrl'>;
@@ -632,10 +633,9 @@ const ProductVisualInner: React.FC<ProductVisualProps> = ({
   aspectClass = 'aspect-[4/3]',
   editMode = false,
   onChangePhoto,
-  onGenerateArt,
-  isGeneratingArt = false,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -687,19 +687,58 @@ const ProductVisualInner: React.FC<ProductVisualProps> = ({
             onChange={handleFile}
             className="hidden"
           />
+          {customSrc && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setImgFailed(false);
+                onChangePhoto('');
+              }}
+              aria-label={`Remove photo for ${product.name}`}
+              title="Use default text card"
+              className="mr-auto flex h-7 w-7 items-center justify-center rounded-lg bg-[#0B1324]/85 text-[#FB7185] hover:bg-[#FB7185] hover:text-[#0B1324]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCameraOpen(true);
+            }}
+            aria-label={`Take photo for ${product.name}`}
+            title="Take photo"
+            className="flex h-7 items-center gap-1 rounded-lg bg-[#38BDF8] px-2 text-[10px] font-semibold text-[#0B1324] hover:bg-[#7DD3FC]"
+          >
+            <Camera className="h-3 w-3" />
+            <span>Snap</span>
+          </button>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               fileRef.current?.click();
             }}
-            aria-label={`Change photo for ${product.name}`}
-            className="flex h-7 items-center gap-1 rounded-lg bg-[#0B1324]/85 px-2 text-[10px] font-medium text-[#F1F5F9] hover:bg-[#38BDF8] hover:text-[#0B1324]"
+            aria-label={`Upload photo for ${product.name}`}
+            title="Upload photo"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0B1324]/85 text-[#F1F5F9] hover:bg-[#38BDF8] hover:text-[#0B1324]"
           >
-            <Camera className="h-3 w-3" />
-            <span>Photo</span>
+            <ImagePlus className="h-3 w-3" />
           </button>
         </div>
+      )}
+
+      {cameraOpen && onChangePhoto && (
+        <CameraCaptureModal
+          title={`Take photo for ${product.name}`}
+          onCapture={(dataUrl) => {
+            setImgFailed(false);
+            onChangePhoto(dataUrl);
+          }}
+          onClose={() => setCameraOpen(false)}
+        />
       )}
     </div>
   );

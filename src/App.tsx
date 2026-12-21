@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BarChart3,
+  Camera,
   Check,
   FileSpreadsheet,
   Lock,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { PasswordGate } from './components/PasswordGate';
+import { CameraCaptureModal } from './components/pos/CameraCaptureModal';
 import { ErrorBoundary } from './components/pos/ErrorBoundary';
 import {
   GoogleSheetsPanel,
@@ -116,6 +118,8 @@ export default function App() {
   const [newPrice, setNewPrice] = useState<string>('2000');
   const [newStock, setNewStock] = useState<string>('20');
   const [newUnit, setNewUnit] = useState<string>('pc');
+  const [newImageUrl, setNewImageUrl] = useState<string>('');
+  const [newCameraOpen, setNewCameraOpen] = useState<boolean>(false);
 
   // Google Sheets Two-Way Sync (in-memory OAuth token only)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -884,6 +888,8 @@ export default function App() {
 
   const closeAddModal = useCallback(() => {
     setShowAddModal(false);
+    setNewImageUrl('');
+    setNewCameraOpen(false);
   }, []);
 
   const handleCreateProduct = (e: React.FormEvent) => {
@@ -912,7 +918,7 @@ export default function App() {
         costKHR: origKHR,
         fixedProfitKHR: null,
         profitPct,
-        imageUrl: '',
+        imageUrl: newImageUrl,
         totalStock,
         soldQty: 0,
         unitLabel: newUnit.trim() || 'pc',
@@ -923,6 +929,7 @@ export default function App() {
     setNewName('');
     setNewOrigPrice('');
     setNewUnit('pc');
+    setNewImageUrl('');
     setShowAddModal(false);
   };
 
@@ -1309,14 +1316,22 @@ export default function App() {
               </div>
 
               <div className="mt-4 space-y-3">
-                {/* Live Cute Font Card Preview */}
+                {/* Live Cute Font Card Preview / Optional Captured Photo */}
                 <div className="flex items-center gap-3 rounded-xl border border-[#263B63] bg-[#0B1324] p-2.5">
                   <div className="relative aspect-[4/3] w-28 shrink-0 overflow-hidden rounded-lg bg-[#0D172B]">
-                    <CozyArtSvg
-                      id={`preview-${newName || 'bread'}`}
-                      name={newName.trim() || 'Bread'}
-                      category={newCat}
-                    />
+                    {newImageUrl ? (
+                      <img
+                        src={newImageUrl}
+                        alt={newName.trim() || 'Captured product'}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <CozyArtSvg
+                        id={`preview-${newName || 'bread'}`}
+                        name={newName.trim() || 'Bread'}
+                        category={newCat}
+                      />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1 text-xs">
                     <p className="truncate font-semibold text-[#F1F5F9]">
@@ -1330,9 +1345,26 @@ export default function App() {
                       )}
                       /unit
                     </p>
-                    <p className="mt-1 text-[11px] text-[#94A3B8]">
-                      Displays item name in cozy card font
-                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNewCameraOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#38BDF8] px-2.5 py-1 text-[11px] font-semibold text-[#0B1324] hover:bg-[#7DD3FC]"
+                      >
+                        <Camera className="h-3 w-3" />
+                        <span>{newImageUrl ? 'Retake' : 'Take Photo'}</span>
+                      </button>
+                      {newImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setNewImageUrl('')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#263B63] bg-[#13203A] px-2 py-1 text-[11px] font-medium text-[#94A3B8] hover:text-[#FB7185]"
+                        >
+                          <X className="h-3 w-3" />
+                          <span>Use Text</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1435,6 +1467,15 @@ export default function App() {
               </div>
             </form>
           </div>
+        )}
+
+        {/* Optional Live Camera Modal for Add New Item */}
+        {newCameraOpen && (
+          <CameraCaptureModal
+            title={`Take photo for ${newName.trim() || 'new item'}`}
+            onCapture={(dataUrl) => setNewImageUrl(dataUrl)}
+            onClose={() => setNewCameraOpen(false)}
+          />
         )}
 
         {/* Blue-Navy Passcode Lock Gate */}
